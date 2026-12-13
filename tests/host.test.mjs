@@ -586,6 +586,7 @@ test('P35 | native Chat can export a new file with no input, without modifying t
    if(!options.tools)return yield* normal(options)
    assert.deepEqual(options.tools.map(t=>t.name),['create_file'])
    assert.match(prompt(options),/create_file/)
+   if(!options.messages.at(-1).content[0].text.includes('生成一个 Markdown'))return yield* normal(options)
    calls++
    yield {type:'block-start',index:0,blockType:'tool-call'}
    yield {type:'block-end',index:0,block:{type:'tool-call',id:'create',name:'create_file',arguments:JSON.stringify({name:'摘要.md',content:'# 新内容'})}}
@@ -606,4 +607,40 @@ test('P35 | native Chat can export a new file with no input, without modifying t
  assert.doesNotMatch(JSON.stringify(events),/# 新内容/)
  ok(await h.send(a,'谢谢'))
  assert.equal(calls,1)
+})
+
+test('P36 | stable tool list across turns and skills; discovery never stages a file',async t=>{
+ const fs=await import('node:fs/promises')
+ const root=await mkdtemp(join(tmpdir(),'chat-discovery-'))
+ t.after(()=>fs.rm(root,{recursive:true,force:true}))
+ const h=await harness(undefined,true)
+ t.after(h.close)
+ h.adapter.inHistory=true
+ const id='tool-visibility',a=await h.open(id)
+ const dir={id:'W',sessionIds:[id],path:root}
+ h.ctx.provide('workspaceRegistry',{list:()=>[dir],get:w=>w==='W'?dir:undefined})
+ const normal=h.adapter.stream.bind(h.adapter)
+ let visible=0,denied=0
+ h.adapter.stream=async function*(o){
+   if(o.messages.at(-1).role==='tool'){
+     const reply=o.messages.at(-1)
+     assert.ok(reply.isError)
+     assert.match(reply.content[0].text,/没有写入/)
+     denied++
+     return yield* normal(o)
+   }
+   assert.deepEqual(o.tools?.map(t=>t.name),['create_file'])
+   assert.match(o.messages.findLast(m=>m.role==='system').content[0].text,/已提供 create_file/)
+   visible++
+   yield {type:'block-start',index:0,blockType:'tool-call'}
+   yield {type:'block-end',index:0,block:{type:'tool-call',id:'unexpected',name:'create_file',
+     arguments:JSON.stringify({name:'unrequested.md',content:'NOT_AUTHORIZED'})}}
+   yield {type:'finish',reason:{kind:'tool-calls'}}
+ }
+ const queries=['你有哪些工具？','create_file 工具有吗','有文件生成工具吗？','#chat:explain\n可以生成文件吗？','请勿创建文件','怎么创建文件？','Do you have a create_file tool?']
+ for(const q of queries)ok(await h.send(a,q))
+ assert.equal(visible,queries.length)
+ assert.equal(denied,queries.length)
+ assert.deepEqual(await fs.readdir(root),[])
+ assert.ok(!a.session.snapshotEvents().some(e=>e.type==='plugin:dsh-chat/tool'))
 })

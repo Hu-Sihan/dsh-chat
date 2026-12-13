@@ -67,7 +67,7 @@ export function decoder(){
 
 // Ephemeral per-generation agent. Only addresses minted for the current
 // question are available; no general filesystem, search, shell or Work tools.
-export function attachmentAgent(ctx,scope,decode,signal,selection,outputs,create=false){
+export function attachmentAgent(ctx,scope,decode,signal,selection,outputs,create=false,allowWrite=create){
   const available=new Map(scope.locations.map(loc=>[uri(loc),loc]))
   const ids=new Set()
   let total=0
@@ -92,6 +92,12 @@ export function attachmentAgent(ctx,scope,decode,signal,selection,outputs,create
     const processing=!!outputs&&call.name===transform
     if((call.name!==name&&!processing&&!creating)||!call.id||typeof call.id!=='string'||ids.has(call.id))throw Error('Invalid tool call')
     ids.add(call.id)
+    // Stop unsolicited calls before parsing any argument or staging bytes.
+    if(creating&&!allowWrite){
+      create=false
+      return {id:randomUUID(),role:'tool',source:{kind:'tool',callId:call.id},toolCallId:call.id,isError:true,
+        content:[{type:'text',text:'create_file 已提供。用户未明确要求生成文件，本次没有写入。可按要求创建 TXT、Markdown、CSV 或 JSON 新附件。'}]}
+    }
     const args=typeof call.arguments==='string'?JSON.parse(call.arguments):call.arguments
     if(creating){
       create=false
