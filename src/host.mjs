@@ -1,0 +1,126 @@
+import {chatSettings} from './settings.mjs'
+import {branchHost,branchOptions} from './branch-host.mjs'
+import { nativeFiles } from './native-files.mjs'
+import { mountDemoHost } from './demo-host.mjs'
+import { PRESET, currentPrompt, chatStream, checkHistory, restorePrompt, splitInput } from './policy.mjs'
+import { prepareHistory, retryBody } from './history.mjs'
+
+export const name = 'dsh-chat'
+export const inject = ['agentPresets', 'agents', 'sessions', 'llm', 'permissionPresets']
+
+export function apply(ctx) {
+  const settings=chatSettings(ctx)
+  const {find}=settings
+  const files=nativeFiles()
+  const branches=branchHost(ctx,isChat)
+  const projected=new WeakSet()
+  ctx.effect(()=>()=>files.dispose())
+  ctx.inject(['typert'], scope => { mountDemoHost(scope,files,branches,settings) })
+
+  // A preset generation can serve multiple agents. Never store selected skills
+  // on the preset instance or key them by the active UI tab.
+  const bindings = new WeakMap()
+  const pending = new WeakMap()
+
+  function isChat(agent) {
+    const live = ctx.agentPresets.composedPreset(agent.ctx) === PRESET
+    const saved = ctx.agentPresets.presetForSession(agent.session) === PRESET
+    if (live !== saved) throw Error('DSH_CHAT: 会话预设与已加载策略不一致')
+    return live
+  }
+
+  ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
+    // This event precedes system prompt assembly. Validate in the section
+    // callback so a bad selection aborts the turn rather than a notification.
+    if (ctx.agentPresets.composedPreset(agent.ctx) === PRESET) pending.set(agent, { message, turn })
+  })
+
+  ctx.provide('dshChatPolicy', {
+    prompt(agent) {
+      if (!agent || !isChat(agent)) throw Error('DSH_CHAT: 预设未绑定')
+      const claim = pending.get(agent)
+      const previous=()=>bindings.has(agent)?currentPrompt(bindings.get(agent).system,find):restorePrompt(agent.session,find)
+      if (!claim) return previous()
+      const { body, system } = claim.message.source?.kind === 'retry'
+        ? { body:retryBody(agent.session, claim.message) }
+        : splitInput(claim.message,find)
+      const binding = {
+        sessionId: agent.id, userId: claim.message.id, turn: claim.turn, body,
+        source: claim.message.source,
+        files:files.take(agent.id,claim.message.content.map(b=>b.text).join('')),
+        system: system ?? previous(),find,
+      }
+      bindings.set(agent, binding)
+      pending.delete(agent)
+      return binding.system
+    },
+  })
+
+  ctx.on('agent/pre-step', async ({ agent, messages, turn, step }, next) => {
+    if (!isChat(agent)) return next()
+    const binding = bindings.get(agent)
+    if (step !== 1 || binding?.turn !== turn || messages.length !== 1 ||
+        binding.userId !== messages[0].id) return { kind: 'reject' }
+    // Change only a locked Chat session, never the default or a blank draft.
+    const permissions = ctx.permissionPresets
+    const spec = permissions.resolve('read-only')
+    if (spec.sandbox !== 'read-only' || spec.approval !== 'ask') throw Error('DSH_CHAT: 仅可查看预设配置不兼容')
+    if (permissions.current(agent.session) !== 'read-only') permissions.set(agent.session, 'read-only')
+    const decision = await next()
+    if (decision.kind === 'reject') return decision
+    if (decision.messages.length !== 1 || decision.messages[0].id !== binding.userId) {
+      throw Error('DSH_CHAT: 已阻止额外上下文')
+    }
+    branches.claim(agent.session,messages[0].content.map(b=>b.text).join(''))
+    binding.admitted = true
+    // Preserve the original message identity and RPC receipt. The control
+    // line remains in the inbox log but never becomes model input.
+    return { ...decision, messages: [
+      { ...messages[0], source:{ ...binding.source, kind:'user' },
+        content: [{ type: 'text', text: binding.body }] },
+    ] }
+  })
+
+  // A system replacement must belong to an open step in the v4 JSONL log.
+  // The request hook runs between step/start and the frozen request snapshot.
+  ctx.on('agent/request', async ({agent, turn, step}, next) => {
+    if (!isChat(agent)) return next()
+    const binding = bindings.get(agent)
+    if (!binding?.admitted || step !== 1 || binding.turn !== turn) throw Error('DSH_CHAT: 请求轮次不匹配')
+    binding.admitted = false
+    const config = await next()
+    // Never conceal foreign sources, tools or injected context by filtering.
+    // DSH reconciles the system prompt after this hook, before checkRequest.
+    checkHistory(agent.session.deriveMessages().filter(m => m.role !== 'system'))
+    prepareHistory(agent.session, turn, step)
+    binding.ready = true
+    return config
+  })
+
+  ctx.on('agent/request-error', async ({ agent }, next) => isChat(agent) ? undefined : next())
+
+  ctx.on('llm/stream', (options, next) => {
+    if (options.sessionId === undefined || projected.delete(options)) return next()
+    const agent = ctx.agents.get(options.sessionId)
+    if (!agent) {
+      const session = ctx.sessions.get(options.sessionId)
+      if (session && ctx.agentPresets.presetForSession(session) === PRESET) throw Error('DSH_CHAT: 会话尚未就绪')
+      return next()
+    }
+    if (!isChat(agent)) return next()
+    const binding = bindings.get(agent)
+    if (agent.status !== 'running' || !binding?.ready) throw Error('DSH_CHAT: 缺少本轮授权')
+    binding.ready = false
+    const grant=binding.files
+    binding.files=undefined
+    const request=branchOptions(agent.session,options)
+    if(request===options)return chatStream(options,binding,grant?()=>files.stream(ctx,grant,options):next)
+    checkHistory(options.messages,find)
+    // AgentLoop's snapshot is immutable. Send a separate filtered request
+    // through the same DSH adapter and keep the original turn receipt.
+    return chatStream(request,{...binding,branch:true},grant?()=>files.stream(ctx,grant,request):()=>{
+      projected.add(request)
+      return ctx.llm.stream(request)
+    })
+  })
+}

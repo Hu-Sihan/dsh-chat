@@ -1,0 +1,22 @@
+declare const styles: {
+  readonly "inputTool": string;
+  readonly "wrapper": string;
+  readonly "session": string;
+  readonly "home": string;
+  readonly "textareaWrapper": string;
+  readonly "textarea": string;
+  readonly "mirror": string;
+  readonly "functionRow": string;
+  readonly "toggles": string;
+  readonly "collapsedToggles": string;
+  readonly "toggleLabel": string;
+  readonly "toggle": string;
+  readonly "selected": string;
+  readonly "right": string;
+  readonly "sendButton": string;
+  readonly "disabled": string;
+  readonly "notice": string;
+  readonly "model": string;
+  readonly "effort": string;
+};
+export = styles;

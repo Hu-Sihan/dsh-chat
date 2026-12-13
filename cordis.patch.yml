@@ -1,0 +1,13 @@
+- insert:
+    - id: dsh-chat-host
+      name: dsh-chat
+    - id: preset-dsh-chat
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: dsh-chat
+        name: Chat
+        description: 使用 DSH 原生会话记录的纯对话预设。
+        order: 10
+        plugins:
+          - id: dsh-chat-policy
+            name: dsh-chat/preset

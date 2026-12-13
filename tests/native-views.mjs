@@ -1,0 +1,50 @@
+// Run the installed DSH trajectory and statistics definitions on real
+// persisted Session events, without launching a renderer or a provider.
+import {openSync,readSync,closeSync} from 'node:fs'
+import {join} from 'node:path'
+import {homedir} from 'node:os'
+import {transformSync} from 'esbuild'
+
+export function project(events,llm){
+ const dir=process.env.DSH_ASAR||join(homedir(),'AppData/Local/Programs/DSH NEXT/resources/app.asar')
+ const fd=openSync(dir,'r')
+ const read=(count,at)=>{const b=Buffer.alloc(count);readSync(fd,b,0,count,at);return b}
+ const defs=[]
+ try{
+  const header=read(16,0),start=header.readUInt32LE(4)+8
+  const pkgs=JSON.parse(read(header.readUInt32LE(12),16)).files.node_modules.files['@deepseek-ai'].files
+  function source(mod,name){
+   if(name==='@deepseek-ai/dsh-llm/assistant-stream')return llm
+   const file=pkgs[mod].files.src.files.client.files[name.replace(/^\.\//,'')]
+   if(!file)throw Error('Missing DSH view dependency '+name)
+   const src=read(file.size,start+Number(file.offset)).toString('utf8')
+   const module={exports:{}}
+   const code=transformSync(src,{loader:'ts',format:'cjs',target:'node24'}).code
+   Function('module','require',code)(module,s=>source(mod,s))
+   return module.exports
+  }
+  const ctx={uiConversation:{events:{register(definition){defs.push(definition)}}}}
+  source('dsh-client-ui-trajectory','trajectory-assistant-definition.ts').registerTrajectoryAssistantDefinition(ctx)
+  source('dsh-experimental-client-ui-stats','stats-definition.ts').registerStatsDefinitions(ctx)
+ }finally{closeSync(fd)}
+ const result={}
+ for(const def of defs){
+  if(!def.match({type:'step/start',data:{turn:1,step:1}}))continue
+  const groups=new Map()
+  for(const event of events){
+   const m=def.match(event)
+   if(!m)continue
+   const match={...m,event,location:{kind:'unresolved'}}
+   if(m.role==='start'){
+    const c={key:def.kind+m.id,kind:def.kind,id:m.id,start:match,matches:[match]}
+    c.state=def.start(c,match)
+    groups.set(m.id,c)
+   }else{
+    const c=groups.get(m.id)
+    if(c){c.matches.push(match);c.state=def.update(c,match)}
+   }
+  }
+  result[def.target]=Array.from(groups.values(),c=>def.buildViewNode(c)?.data)
+ }
+ return result
+}
