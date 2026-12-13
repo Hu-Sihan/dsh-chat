@@ -440,3 +440,39 @@ test('P32 | settings retries are bounded; service errors and invalid responses a
   bridge.settings=async()=>({ok:true,value:null})
   await assert.rejects(rpc.settings({op:'read'}),/格式不兼容/)
 })
+
+test('P33 | existing conversation rebinds to a new pool without replaying writes',async()=>{
+  const calls=[]
+  const stale={pool:async()=>{throw Error('old bridge')}}
+  let active=stale
+  const rpc=await mountDemoRPC({remote:{$mount:async()=>{}},get:()=>active})
+  active=undefined
+  const pending=rpc.pool({op:'put',workspace:'A'})
+  active={pool:async q=>{calls.push(q.op);return {ok:true,value:'saved'}}}
+  assert.equal(await pending,'saved')
+  active.pool=async q=>{calls.push(q.op);return {ok:false,error:{code:'gateway/internal',message:secret}}}
+  await assert.rejects(rpc.pool({op:'grant',workspace:'A'}),e=>e.message.includes('授权本轮附件')&&!e.message.includes(secret))
+  active.pool=async q=>{calls.push(q.op);return {ok:false,error:{code:'gateway/lookup-not-found'}}}
+  await assert.rejects(rpc.pool({op:'put',workspace:'A'}),/附件接口尚未加载/)
+  active.pool=async q=>{calls.push(q.op);return {ok:false,error:{code:'remote-access/denied'}}}
+  await assert.rejects(rpc.pool({op:'get',workspace:'A'}),/仅限本机所有者/)
+  assert.deepEqual(calls,['put','grant','put','get'])
+})
+
+test('P33 | docked Chat uses existing workspace, handles Windows folder case and rejects unsafe roots',async t=>{
+  const {host,rpc}=await setup(t)
+  const fs=await import('node:fs/promises')
+  const root=await fs.mkdtemp(resolve('temp','docked-'))
+  t.after(()=>fs.rm(root,{recursive:true,force:true}))
+  const folder=process.platform==='win32'?'.DSH':'.dsh'
+  await fs.mkdir(join(root,folder))
+  host.provide('workspaceRegistry',{get:key=>key==='A'?{path:root,sessionIds:['existing']}:undefined})
+  const q={op:'put',workspace:'A',name:'报告.pdf',data:'YWJj',chat:true,draft:false}
+  await assert.rejects(rpc.pool({...q,workspace:'missing'}),/找不到会话所属工作区/)
+  const doc=await rpc.pool(q)
+  assert.equal((await rpc.pool({workspace:'A',op:'get',location:doc.location})).data,q.data)
+  assert.deepEqual(await fs.readdir(join(root,folder,'chat')),[])
+  await fs.rename(join(root,folder),join(root,'original'))
+  await fs.symlink(join(root,'original'),join(root,folder),process.platform==='win32'?'junction':'dir')
+  await assert.rejects(rpc.pool(q),/不是普通目录/)
+})

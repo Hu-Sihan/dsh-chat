@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto'
 import {copyFile,mkdir,readFile,writeFile,rename,lstat,realpath,readdir,rm} from 'node:fs/promises'
-import {join,isAbsolute} from 'node:path'
+import {join,isAbsolute,dirname,basename} from 'node:path'
 
 const valid=id=>typeof id==='string' && /^[a-f0-9]{64}$/.test(id)
 const digest=(name,bytes)=>createHash('sha256').update(name).update('\0').update(bytes).digest('hex')
@@ -10,8 +10,13 @@ async function child(root,id,create=false){
   const path=join(root,id)
   if(create) await mkdir(path,{mode:0o700}).catch(e=>{if(e.code!=='EEXIST')throw e})
   const s=await lstat(path)
-  if(!s.isDirectory()||s.isSymbolicLink()||await realpath(path)!==path) throw Error('Invalid pool directory')
-  return path
+  if(!s.isDirectory()||s.isSymbolicLink())throw Error('Invalid pool directory')
+  const actual=await realpath(path)
+  // Windows preserves the spelling of existing directories (e.g. .DSH).
+  // Keep the canonical parent and do not relax checks for digest entries.
+  if(actual!==path && !(process.platform==='win32'&&['.dsh','attachments','v1','chat'].includes(id)&&
+    dirname(actual)===root&&basename(actual).toLowerCase()===id))throw Error('Invalid pool directory')
+  return actual
 }
 async function bytes(path,limit){
   const st=await lstat(path)
@@ -24,9 +29,13 @@ export async function pool(ctx,q,temporary,signal){
   const path=ctx.get('workspaceRegistry')?.get(q.workspace)?.path
   if(!path||!isAbsolute(path)) throw Error('Unknown workspace')
   const put=q.op==='put'
-  let root=await realpath(path)
+  let root
+  try{root=await realpath(path)}
+  catch(e){if(e.code==='ENOENT')throw Error('Unknown workspace');throw e}
+  let workspaceRoot
   try{
-    for(const piece of ['.dsh','attachments','v1'])root=await child(root,piece,put)
+    workspaceRoot=await child(root,'.dsh',put)
+    root=await child(await child(workspaceRoot,'attachments',put),'v1',put)
   }catch(e){if(q.op==='list'&&e.code==='ENOENT')return [];throw e}
   async function lookup(id,read=false){
     if(!valid(id))throw Error('Invalid id')
@@ -68,7 +77,7 @@ export async function pool(ctx,q,temporary,signal){
   // Stage only Chat uploads in the chosen directory. Always commit to
   // the existing per-workspace content store, including across volumes.
   signal?.throwIfAborted()
-  const staging=temporary?await temporary():q.chat===true?await child(await child(await realpath(path),'.dsh'),'chat',true):root
+  const staging=temporary?await temporary():q.chat===true?await child(workspaceRoot,'chat',true):root
   // Each operation owns its private directory. Never purge the parent:
   // another turn or an unrelated file may be present.
   const tmp=join(staging,'.new-'+randomUUID())

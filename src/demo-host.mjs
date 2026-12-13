@@ -207,9 +207,20 @@ export function mountDemoHost(ctx,files,branches,settings) {
     },
     async pool(request) {
       if(!owner(this.ctx)) throw Error('仅限本机所有者使用')
-      if(files&&['grant','revoke','wait'].includes(request?.op))return files.request(request)
-      try{return await pool(ctx,request,request?.chat===true&&request.draft===true?settings?.temporary:undefined)}
-      catch{throw Error('工作区附件不可用')}
+      try{
+        if(files&&['grant','revoke','wait'].includes(request?.op))return await files.request(request)
+        return await pool(ctx,request,request?.chat===true&&request.draft===true?settings?.temporary:undefined)
+      }catch(e){
+        // Never forward native errors containing paths or attachment metadata.
+        const reason=['Unknown workspace','Missing workspace'].includes(e.message)?'WORKSPACE':
+          e.message==='Invalid file selection'?'SELECTION':
+          e.message==='Invalid pool directory'||['ENOTDIR','ELOOP'].includes(e.code)?'DIRECTORY':
+          ['EACCES','EPERM','EROFS'].includes(e.code)?'ACCESS':
+          ['ENOSPC','EDQUOT'].includes(e.code)?'SPACE':
+          ['Invalid attachment','Invalid content'].includes(e.message)?'CONTENT':
+          request?.op==='get'?'OBJECT':e instanceof RangeError?'TEMP':'STORAGE'
+        throw Error('DSH_POOL:'+reason)
+      }
     },
     async catalog() {
       if (!owner(this.ctx)) throw Error('仅限本机所有者使用')
