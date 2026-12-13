@@ -175,7 +175,12 @@ export function draftSurface(ink, rail, editor, activate) {
 
 // Shared, content-only draft rail. It owns no picker and no upload capability.
 // Use textContent for untrusted file names and short-lived object URLs for photos.
-function renderDraftCards(root, files, remove, handoff, en=false) {
+export function sentSurface(root,files,open){
+  const release=renderDraftCards(root,files,null,null,false,open)
+  Object.assign(root.style,{padding:'0',justifyContent:'flex-end',flexWrap:'wrap',overflow:'visible'})
+  return release
+}
+function renderDraftCards(root, files, remove, handoff, en=false, open=null) {
   const doc=root.ownerDocument
   const urls=[]
   const make=(tag,css,parent=root)=>{
@@ -233,6 +238,7 @@ function renderDraftCards(root, files, remove, handoff, en=false) {
         dialog.onclose=()=>dialog.remove()
         dialog.showModal()
       }
+      if(open){item.dataset.dcSentFile='';continue}
       const close=make('button','position:absolute;z-index:1;right:4px;top:4px;display:grid;place-items:center;width:18px;height:18px;corner-shape:round;border-radius:50%;border:0;padding:0;background:var(--dsw-alias-button-contrast-fill,#222);color:var(--dsw-alias-label-primary-inverted,#fff);cursor:pointer;font:14px/1 system-ui',item)
       close.dataset.dcRemove=''
       close.type='button'
@@ -254,7 +260,18 @@ function renderDraftCards(root, files, remove, handoff, en=false) {
     label.textContent=file.name
     const detail=make('span','display:block;font-size:11px;line-height:16px;opacity:.72;white-space:nowrap',meta)
     const size=file.size<1024 ? file.size+' B':file.size<1048576?Math.ceil(file.size/1024)+' KB':(file.size/1048576).toFixed(1)+' MB'
-    detail.textContent=size
+    detail.textContent=Number.isFinite(file.size)?size:'附件'
+    if(open){
+      item.dataset.dcSentFile=''
+      item.style.paddingRight='12px'
+      item.style.cursor='pointer'
+      item.tabIndex=0
+      item.role='link'
+      item.setAttribute('aria-label',file.name)
+      item.onclick=()=>open(file.md)
+      item.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();open(file.md)}}
+      continue
+    }
     if(transfer) {
       item.tabIndex=0
       item.role='button'

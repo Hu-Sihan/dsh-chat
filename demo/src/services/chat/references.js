@@ -129,5 +129,29 @@ export function referenceKit(){
     }
     return {value,chips,raw,change}
   }
-  return {parse,clipboard,link,attachment,stored,session,convert,encode,restore,supported,project}
+  // Native DSH stores one text body. Split only the canonical attachment
+  // trailers emitted by ChatInput; never edit the body used for replay.
+  function sentParts(text,locations){
+    const byLocation=new Map()
+    const tokens=parse(text)
+    for(const t of tokens){
+      if(!/^attach:\/\/[a-f0-9]{64}\/content\.[a-z0-9]{1,10}$/i.test(t.url))continue
+      const location=t.url.slice(9)
+      if(locations?!locations.includes(location):t.raw!==attachment(t.name,location))continue
+      if(!byLocation.has(location))byLocation.set(location,{name:t.name,location,md:t.raw})
+    }
+    const order=locations??[...byLocation.keys()]
+    const files=[...new Set(order)].map(id=>byLocation.get(id)).filter(Boolean)
+    let end=text.length
+    for(const t of tokens.reverse()){
+      const loc=t.url.slice(9)
+      if(t.end!==end||!byLocation.has(loc)||t.raw!==attachment(t.name,loc))break
+      if(t.start===0){end=0;break}
+      const sep=text.slice(0,t.start).match(/\r?\n\r?\n$/)
+      if(!sep)break
+      end=t.start-sep[0].length
+    }
+    return {files,body:text.slice(0,end)}
+  }
+  return {parse,clipboard,link,attachment,stored,session,convert,encode,restore,supported,project,sentParts}
 }

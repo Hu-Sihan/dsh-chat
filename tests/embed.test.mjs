@@ -1498,7 +1498,7 @@ test('P32 | stale settings host explains restart, then recovers on manual retry'
  assert.equal(await page.evaluate(()=>host.native.length),0)
 })
 
-test('P33 | second turn sends an attachment from an existing native Chat, not a new draft',async t=>{
+test('P34 | second turn sends an attachment from an existing native Chat, not a new draft',async t=>{
  const app=await setup(t,false,false,'references','native')
  const {page,frame,editor}=app
  await runNative(app,false,'第一问')
@@ -1518,4 +1518,15 @@ test('P33 | second turn sends an attachment from an existing native Chat, not a 
  assert.equal(sent[1],grant.text)
  assert.ok(sent[1].includes('attach://'+grant.locations[0]))
  assert.ok(!sent[1].includes('NEVER_INLINE'))
+ const row=page.locator('[data-dc-turn-id="u:u2"]')
+ await row.locator('[data-dc-sent-file]').waitFor()
+ assert.equal(await row.locator('[data-dc-ref]').count(),0)
+ assert.equal(await row.locator('[data-dc-sent-file] button').count(),0)
+ assert.equal(await row.getByText('读这份报告',{exact:true}).textContent(),'读这份报告')
+ await page.evaluate(()=>host.settle('已完成'))
+ await page.evaluate(()=>host.update({projectionValues:{agentPreset:'standard'}}))
+ await editor.waitFor({state:'hidden'})
+ await page.evaluate(()=>host.update({projectionValues:{agentPreset:'dsh-chat'}}))
+ await row.locator('[data-dc-sent-file]').waitFor()
+ assert.equal(await row.locator('[data-dc-sent-file]').count(),1)
 })

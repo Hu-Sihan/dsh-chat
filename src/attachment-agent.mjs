@@ -82,7 +82,7 @@ export function attachmentAgent(ctx,scope,decode,signal,selection,outputs){
         search:{type:'string'},replacement:{type:'string'}}}})
     return list
   }
-  async function* run(call){
+  async function* run(call,started){
     const processing=!!outputs&&call.name===transform
     if((call.name!==name&&!processing)||!call.id||typeof call.id!=='string'||ids.has(call.id))throw Error('Invalid tool call')
     ids.add(call.id)
@@ -95,6 +95,7 @@ export function attachmentAgent(ctx,scope,decode,signal,selection,outputs){
       signal.throwIfAborted()
       const doc=await pool(ctx,{op:'get',workspace:scope.workspace,location})
       signal.throwIfAborted()
+      started?.(doc.name,processing?args.operation:'read')
       if((total+=doc.size)>20*1024*1024)throw Error('Read budget')
       const ext=doc.location.split('.').pop().toLowerCase()
       if(Object.hasOwn(formats,ext)){

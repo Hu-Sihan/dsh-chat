@@ -1,11 +1,12 @@
-import { nativeHost, editNative } from '../../bridge.js'
-import {links} from '../../services/chat/pool.js'
+import { nativeHost, editNative, useNative } from '../../bridge.js'
+import {sentSurface} from '../chatInput/draft-cards.js'
+import {links,poolEvent} from '../../services/chat/pool.js'
 import {ReferenceText} from '../chatInput/useReferences.js'
 import { loadFile } from '../../services/chat/db.js'
 import type { FileAttachment } from '../../services/chat/types.js'
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
-import { memo, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useMemo, useLayoutEffect, useRef, useState } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { IconEditOutline16 } from '../base/icons.js'
 import { editMessage } from '../../services/chat/store.js'
@@ -19,6 +20,32 @@ import {
 } from './BranchSwitcher.js'
 import { CopyButton } from './CopyButton.js'
 import styles from './UserMessage.module.css'
+
+function NativeFiles({files}:{files:Array<{name:string;location:string;md:string}>}){
+  const workspace=useNative()?.workspace
+  const rail=useRef<HTMLDivElement>(null)
+  useLayoutEffect(()=>{
+    const root=rail.current
+    if(!root||!workspace)return
+    let active=true
+    const open=(md:string)=>poolEvent({op:'activate',md})
+    let release=sentSurface(root,files,open)
+    const show=()=>{
+      observer.disconnect()
+      void poolEvent({op:'sent',workspace,files}).task?.then((meta:object[])=>{
+        if(!active||!meta)return
+        release()
+        release=sentSurface(root,files.map((f,i)=>({...f,...meta[i]})),open)
+      }).catch(()=>{})
+    }
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(e=>e.isIntersecting))show()
+    },{rootMargin:'240px'})
+    observer.observe(root)
+    return ()=>{active=false;observer.disconnect();release()}
+  },[workspace,files])
+  return <div ref={rail} className={styles.files}/>
+}
 
 function SentFile({file}:{file:FileAttachment}){
   const [src,setSrc]=useState('')
@@ -58,6 +85,9 @@ export const UserMessage = memo(function UserMessage({
   onSelectVersion: SelectMessageVersion
 }) {
   const t = useTranslate()
+  const order=message.locations?.join('|')
+  const sent=useMemo(()=>nativeHost?links.sentParts(message.content,order?.split('|')):{body:message.content,files:[]},
+    [message.content,order])
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(message.content)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -96,6 +126,7 @@ export const UserMessage = memo(function UserMessage({
 
   return (
     <div data-dc-turn-id={message.id} className={clsx(styles.container, isFirst && styles.isFirst)}>
+      {!!sent.files.length && <NativeFiles files={sent.files}/>}
       {!!message.files.length && <div className={styles.files}>{message.files.map(file=><SentFile key={file.id} file={file}/>)}</div>}
       {editing ? (
         <div className={styles.editor}>
@@ -132,7 +163,7 @@ export const UserMessage = memo(function UserMessage({
         </div>
       ) : (
         <>
-          {message.content ? <div className={styles.bubble}><ReferenceText text={message.content}/></div> : null}
+          {sent.body.trim() ? <div className={styles.bubble}><ReferenceText text={sent.body}/></div> : null}
           <div className={styles.bottom}>
             <div className={clsx(styles.actions, isLast && styles.alwaysShow)}>
               {message.content ? <CopyButton text={links.clipboard(message.content)} /> : null}

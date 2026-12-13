@@ -22,6 +22,9 @@ import styles from './AssistantMessage.module.css'
 
 
 
+const operations:Record<string,string>={extract_text:'提取文本',format_json:'格式化 JSON',dedupe_lines:'按行去重',sort_lines:'按行排序',replace_text:'替换文本'}
+const states={running:'进行中',done:'已完成',failed:'失败',cancelled:'已停止'}
+
 export const AssistantMessage = memo(function AssistantMessage({
   sessionId,
   message,
@@ -62,6 +65,19 @@ export const AssistantMessage = memo(function AssistantMessage({
           hasResponse={!!responseText}
         />
       )}
+      {!refused && nativeHost && message.calls?.map(call=>{
+        const status=call.status==='running'&&!streaming?'cancelled':call.status
+        const title=call.tool==='read_attachment'?'读取附件':operations[call.operation]||'处理附件'
+        return <div key={call.index} data-dc-tool={call.tool} data-state={status} title={call.tool}
+          className={styles.tool} role="status">
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" d="M5 4 1.5 8 5 12M11 4l3.5 4-3.5 4M9.5 2 6.5 14"/>
+          </svg>
+          <span>{title}</span>
+          <span title={call.name}>{call.name}</span>
+          <span>{states[status]}</span>
+        </div>
+      })}
       {answer ? (
         <Markdown
           className="ds-assistant-message-main-content"

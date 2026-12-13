@@ -36,6 +36,7 @@
   line-height: 24px;
   color: var(--dsw-alias-label-primary);
   background-color: var(--dsw-specific-bubble);
+  text-align: start;
   white-space: pre-wrap;
   word-break: break-word;
 }

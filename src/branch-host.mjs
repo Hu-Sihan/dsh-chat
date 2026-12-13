@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto'
 
 // The record writer must come from the same module as the Session (private
 // fields). Never ship a second copy of DSH in the plugin.
-async function recordWriter(session){
+export async function recordWriter(session){
   const spec='@deepseek-ai/dsh-session'
   const urls=[]
   if(process.resourcesPath){

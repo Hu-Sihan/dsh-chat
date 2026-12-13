@@ -466,9 +466,42 @@ function attachmentBridge(ctx,frame,current,remote,snapshot,showChat){
       add(f.path.split('/').at(-1)+(dir?'/':''),'工作区',dir?'文件夹':'文件','@"'+path+'"',dir?'folder':'file')
     }
   }
+  // Batch cold replay metadata lookups. Never fetch a document body to
+  // render a badge. Only workspace-confirmed raster images need bytes.
+  const listing=new Map()
+  async function sent(workspace,files){
+    const fromCatalog=f=>{
+      const item=catalog.get(f.md)
+      return item?.workspace===workspace&&item.location===f.location?item:null
+    }
+    let rows=[]
+    if(files.some(f=>!fromCatalog(f))){
+      if(!listing.has(workspace))listing.set(workspace,call(workspace,{op:'list',query:''})
+        .finally(()=>listing.delete(workspace)))
+      rows=await listing.get(workspace)??[]
+    }
+    return Promise.all(files.map(async f=>{
+      const doc=fromCatalog(f)??rows.find(r=>r.location===f.location)
+      if(!doc||doc.name!==f.name||workspace!==current())return {}
+      const info={size:doc.size}
+      const ext=/\/content\.(png|jpe?g|gif|webp)$/i.exec(f.location)?.[1]
+      if(ext&&doc.size<=20*1024*1024){
+        try{
+          const img=await call(workspace,{op:'get',location:f.location})
+          if(workspace===current()&&img?.location===f.location&&img.name===f.name){
+            const type='image/'+ext.toLowerCase().replace(/^jpg$/,'jpeg')
+            info.raw=new Blob([Uint8Array.from(atob(img.data),c=>c.charCodeAt(0))],{type})
+            info.image=true
+          }
+        }catch{}
+      }
+      return info
+    }))
+  }
   async function handle(m){
     const workspace=current()
     if(workspace!==m.workspace)throw Error('工作区已切换')
+    if(m.op==='sent')return sent(workspace,m.files)
     if(m.op==='list'){
       const rows=await options(workspace,m.query,m.files)
       const q=m.query.toLowerCase()

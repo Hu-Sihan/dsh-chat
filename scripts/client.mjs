@@ -5,7 +5,7 @@ const read = name => name==='branch-model'
   : name==='references'
   ? readFileSync(new URL('../demo/src/services/chat/references.js',import.meta.url),'utf8').replace('export function referenceKit','function referenceKit')
   : name==='draft-cards'
-  ? readFileSync(new URL('../demo/src/components/chatInput/draft-cards.js',import.meta.url),'utf8').replace('export function draftSurface','function draftSurface')
+  ? readFileSync(new URL('../demo/src/components/chatInput/draft-cards.js',import.meta.url),'utf8').replaceAll('export function ','function ')
   : readFileSync(new URL('../client/'+name+'.js',import.meta.url),'utf8').trim()
 
 function assemble(entry,marker,modules) {

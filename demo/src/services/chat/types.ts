@@ -37,6 +37,7 @@ type MessageBranch = {
 }
 
 export type UserMessage = MessageBranch & {
+  locations?: string[]
   id: string
   role: 'user'
   content: string
@@ -76,6 +77,7 @@ export type ReplyBlock = ThinkingPart | TextPart | ServerToolBlock
 export type ReplyStatus = 'pending' | 'streaming' | 'done' | 'stopped' | 'error'
 
 export type AssistantMessage = MessageBranch & {
+  calls?: Array<{index:number;tool:string;name:string;operation:string;status:'running'|'done'|'failed'|'cancelled'}>
   id: string
   role: 'assistant'
   createdAt: number

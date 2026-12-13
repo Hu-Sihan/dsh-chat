@@ -76,3 +76,17 @@ test('P18 | no clipboard changes in code, images, literal URLs or unsupported sc
  assert.equal(k.parse(line).length,2)
  assert.equal(k.project(line).value,'甲 x 乙 x 丙')
 })
+
+test('P34 | only generated trailers leave the bubble, not prose, file URLs, pasted paths or code',()=>{
+ const x='a'.repeat(64)+'/content.xlsx',y='b'.repeat(64)+'/content.png'
+ const a=k.attachment('课程安排 (1).xlsx',x),b=k.attachment('b.png',y)
+ assert.equal(k.sentParts('请查看表格\n\n'+a).body,'请查看表格')
+ assert.equal(k.sentParts(a).body,'')
+ const original='段一\n\n段二 '+a+' 阅读'
+ const parts=k.sentParts(original+'\n\n'+b,[y,x])
+ assert.equal(parts.body,original)
+ assert.deepEqual(parts.files.map(f=>f.location),[y,x])
+ for(const raw of ['[a](file:///D:/a.txt)','[b](attach:///D:/b.txt)','[标签](attach://'+x+')','`'+a+'`']){
+   assert.deepEqual(k.sentParts(raw),{body:raw,files:[]})
+ }
+})

@@ -515,3 +515,55 @@ test('P31 | custom Skill is active only for Chat, survives reload and retires on
  ok(await h.send(chat,'普通问题'))
  assert.doesNotMatch(prompt(h.adapter.requests.at(-1)),/Chat Skill brief/)
 })
+
+test('P34 | real Chat JSONL replays scoped attachment cards and file calls, not their arguments or results',async t=>{
+ const fs=await import('node:fs/promises')
+ const root=await mkdtemp(join(tmpdir(),'chat-p34-'))
+ t.after(()=>fs.rm(root,{recursive:true,force:true}))
+ const base=join(root,'session')
+ let h=await harness(base,true)
+ t.after(()=>h.close())
+ const id='file-turn'
+ let a=await h.open(id)
+ h.ctx.provide('workspaceRegistry',{get:w=>w==='W'?{path:root,sessionIds:[id]}:undefined})
+ const api=h.ctx.get('dshChatDemo')
+ const pool=q=>api.pool.call({ctx:{invocation:{peer:{principal:{kind:'owner'}}}}},{workspace:'W',...q})
+ const put=(name,text)=>pool({op:'put',chat:true,name,data:Buffer.from(text).toString('base64')})
+ const docs=[await put('读我.txt','PRIVATE_TEST_CONTENT'),await put('列表.txt','a\na\nb'),await put('错误.json','not-json')]
+ const locations=docs.map(d=>d.location)
+ const text=['处理附件',...docs.map(d=>'['+d.name+'](attach://'+d.location+' "'+d.name+'")')].join('\n\n')
+ const normal=h.adapter.stream.bind(h.adapter)
+ let once=false
+ h.adapter.stream=async function*(options){
+   if(!options.tools||once)return yield* normal(options)
+   once=true
+   for(const [index,operation] of [null,'dedupe_lines','format_json'].entries()){
+     const name=operation?'process_attachment':'read_attachment'
+     const args=JSON.stringify({address:'attach://'+locations[index],...operation?{operation}:{}})
+     yield {type:'block-start',index,blockType:'tool-call'}
+     yield {type:'block-end',index,block:{type:'tool-call',id:'call'+index,name,arguments:args}}
+   }
+   yield {type:'finish',reason:{kind:'tool-calls'}}
+ }
+ await pool({op:'grant',sessionId:id,text,locations})
+ ok(await h.send(a,text))
+ assert.ok(once)
+ const source=await readFile(new URL('../client/native-messages.js',import.meta.url),'utf8')
+ function check(){
+   const events=a.session.snapshotEvents()
+   const rows=events.filter(e=>e.type==='plugin:dsh-chat/tool')
+   assert.deepEqual(rows.map(e=>e.data.status),['running','done','running','done','running','failed'])
+   assert.ok(rows.every(e=>e.ignorable))
+   assert.doesNotMatch(JSON.stringify(events),/PRIVATE_TEST_CONTENT|"arguments"/)
+   const project=Function(source+';return nativeMessages()')()
+   const messages=project({entries:events.map(event=>({event}))})
+   assert.deepEqual(messages[0].locations,locations)
+   assert.deepEqual(messages[1].calls.map(c=>[c.name,c.status]),[['读我.txt','done'],['列表.txt','done'],['错误.json','failed']])
+   assert.equal(messages[1].calls[1].operation,'dedupe_lines')
+ }
+ check()
+ await h.close()
+ h=await harness(base,true)
+ a=await h.open(id,CHAT,true)
+ check()
+})

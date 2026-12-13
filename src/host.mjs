@@ -114,11 +114,11 @@ export function apply(ctx) {
     const grant=binding.files
     binding.files=undefined
     const request=branchOptions(agent.session,options)
-    if(request===options)return chatStream(options,binding,grant?()=>files.stream(ctx,grant,options):next)
+    if(request===options)return chatStream(options,binding,grant?()=>files.stream(ctx,grant,options,agent.session,binding):next)
     checkHistory(options.messages,find)
     // AgentLoop's snapshot is immutable. Send a separate filtered request
     // through the same DSH adapter and keep the original turn receipt.
-    return chatStream(request,{...binding,branch:true},grant?()=>files.stream(ctx,grant,request):()=>{
+    return chatStream(request,{...binding,branch:true},grant?()=>files.stream(ctx,grant,request,agent.session,binding):()=>{
       projected.add(request)
       return ctx.llm.stream(request)
     })

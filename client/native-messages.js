@@ -4,6 +4,28 @@ function nativeMessages(){
   let messages=[],revision,steps=new Map()
   function accept({event}){
     const {type,data:d,seq,time}=event
+    if(event.ignorable===true&&d?.v===1){
+      if(type==='plugin:dsh-chat/files'&&Array.isArray(d.locations)&&d.locations.length<=5){
+        const user=messages.findLast(m=>m.id==='u:'+d.userId)
+        if(user)user.locations=d.locations.filter(s=>typeof s==='string'&&/^[a-f0-9]{64}\/content\.[a-z0-9]{1,10}$/i.test(s))
+        return
+      }
+      if(type==='plugin:dsh-chat/tool'){
+        const step=steps.get('a:'+d.turn+':'+d.step)
+        if(!step||!Number.isInteger(d.index)||d.index<0||d.index>=5||
+          !['read_attachment','process_attachment'].includes(d.tool)||
+          !['running','done','failed','cancelled'].includes(d.status))return
+        const calls=step.reply.calls??=[]
+        // Never pass arguments, input bytes, raw tool results or call ids to the UI.
+        const row={index:d.index,tool:d.tool,status:d.status,
+          name:typeof d.name==='string'?d.name.slice(0,255):'',
+          operation:['extract_text','format_json','dedupe_lines','sort_lines','replace_text'].includes(d.operation)?d.operation:''}
+        const index=calls.findIndex(c=>c.index===row.index)
+        if(index<0)calls.push(row)
+        else calls[index]=row
+        return
+      }
+    }
     if(type==='user/message'&&event.surfaceOp==='append'&&d.source?.kind==='user'){
       const content=d.content.filter(b=>b.type==='text').map(b=>b.text).join('\n')
       // A step starts before DSH appends its human input. Keep an
@@ -72,6 +94,6 @@ function nativeMessages(){
       for(const entry of append?window.change.entries:window.entries)accept(entry)
       revision=window.revision
     }
-    return messages.filter(m=>m.role==='user'||m.blocks.length||m.status==='error'||(m===messages.at(-1)&&m.status==='streaming'))
+    return messages.filter(m=>m.role==='user'||m.calls?.length||m.blocks.length||m.status==='error'||(m===messages.at(-1)&&m.status==='streaming'))
   }
 }
