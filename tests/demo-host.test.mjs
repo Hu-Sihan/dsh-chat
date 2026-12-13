@@ -410,3 +410,33 @@ test('P31 | transformations preserve sources and reject paths and incomplete dat
  await assert.rejects(op('extract_text','hi',{path:'../extra.txt'}))
  assert.deepEqual(await fs.readdir(join(root,'.dsh','chat')),[])
 })
+
+test('P32 | settings rebind after a late Host mount; no retry for writes or access denial',async()=>{
+  let calls=0
+  const missing={ok:false,error:{code:'gateway/internal',message:'typert gateway: dshChatDemo/settings: no active Remote method exports this endpoint'}}
+  const success={ok:true,value:{path:'',skills:[]}}
+  const bridge={settings:async()=>{calls++;return missing}}
+  const rpc=await mountDemoRPC({remote:{$mount:async()=>{}},get:()=>bridge})
+  await assert.rejects(rpc.settings({op:'add',id:'test',text:'test'}),/接口尚未加载.*完全退出/)
+  assert.equal(calls,1)
+  bridge.settings=async()=>{calls++;return {ok:false,error:{code:'remote-access/denied'}}}
+  await assert.rejects(rpc.settings({op:'read'}),/仅限本机所有者/)
+  assert.equal(calls,2)
+  bridge.settings=async()=>{calls++;return calls===3?missing:success}
+  assert.deepEqual(await rpc.settings({op:'read'}),success.value)
+  assert.equal(calls,4)
+  bridge.settings=async()=>{calls++;throw Error('offline '+secret)}
+  await assert.rejects(rpc.settings({op:'remove',id:'test'}),e=>!e.message.includes(secret)&&!e.message.includes('所有者'))
+  assert.equal(calls,5)
+})
+test('P32 | settings retries are bounded; service errors and invalid responses are not permissions',async()=>{
+  let calls=0
+  const bridge={settings:async()=>{calls++;return {ok:false,error:{code:'gateway/service-unavailable'}}}}
+  const rpc=await mountDemoRPC({remote:{$mount:async()=>{}},get:()=>bridge})
+  await assert.rejects(rpc.settings({op:'read'}),/完全退出/)
+  assert.equal(calls,3)
+  bridge.settings=async()=>({ok:true,value:{error:'无法读写 Chat 设置'}})
+  await assert.rejects(rpc.settings({op:'read'}),/无法读写/)
+  bridge.settings=async()=>({ok:true,value:null})
+  await assert.rejects(rpc.settings({op:'read'}),/格式不兼容/)
+})

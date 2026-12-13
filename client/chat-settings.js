@@ -73,7 +73,7 @@ function registerChatSettings(ctx,routes){
     }
     const button=(title,fn,cls='',disabled=false)=>h('button',{type:'button',onClick:fn,className:cls,disabled:busy||disabled},title)
     const status=note&&h('div',{role:note.error?'alert':'status',className:'status'},note.message)
-    if(!model)return h('div',{className:'dc-prefs'},h('style',null,css),status||'正在读取 Chat 设置…',!busy&&button('重试',()=>request({op:'read'})))
+    if(!model)return h('div',{className:'dc-prefs'},h('style',null,css),status||'正在读取 Chat 设置…',!busy&&h('div',{style:{marginTop:12}},button('重试',()=>request({op:'read'}))))
     return h('div',{className:'dc-prefs','data-dc-settings':''},h('style',null,css),
       h('h3',null,'临时文件处理目录'),
       h('section',null,h('article',null,

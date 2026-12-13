@@ -1478,3 +1478,22 @@ test('P31 | Chat 设置: native section, import, readonly builtins, save, reset 
   await click('确认移除')
   await panel.locator('[data-skill=brief]').waitFor({state:'detached'})
 })
+
+test('P32 | stale settings host explains restart, then recovers on manual retry',async t=>{
+ const {page}=await setup(t,false,false,'references','native')
+ let requests=0
+ await page.exposeFunction('preferences',async()=>{
+   if(++requests<=3)throw Error('no active Remote method exports this endpoint')
+   return {path:'',skills:[{id:'explain',text:'仅测试',builtin:true}]}
+ })
+ await page.evaluate(()=>host.showSettings())
+ const panel=page.locator('#settings-test')
+ await panel.getByRole('alert').waitFor()
+ assert.match(await panel.innerText(),/接口尚未加载.*完全退出/)
+ assert.doesNotMatch(await panel.innerText(),/所有者权限/)
+ assert.equal(requests,3)
+ await panel.getByRole('button',{name:'重试'}).click()
+ await panel.locator('[data-skill=explain]').waitFor()
+ assert.equal(requests,4)
+ assert.equal(await page.evaluate(()=>host.native.length),0)
+})

@@ -152,7 +152,7 @@ function registerChatSettings(ctx,routes){
     }
     const button=(title,fn,cls='',disabled=false)=>h('button',{type:'button',onClick:fn,className:cls,disabled:busy||disabled},title)
     const status=note&&h('div',{role:note.error?'alert':'status',className:'status'},note.message)
-    if(!model)return h('div',{className:'dc-prefs'},h('style',null,css),status||'正在读取 Chat 设置…',!busy&&button('重试',()=>request({op:'read'})))
+    if(!model)return h('div',{className:'dc-prefs'},h('style',null,css),status||'正在读取 Chat 设置…',!busy&&h('div',{style:{marginTop:12}},button('重试',()=>request({op:'read'}))))
     return h('div',{className:'dc-prefs','data-dc-settings':''},h('style',null,css),
       h('h3',null,'临时文件处理目录'),
       h('section',null,h('article',null,
@@ -229,13 +229,45 @@ async function mountDemoRPC(ctx) {
     }),
   ]})
   const bridge = ctx.get?.('remote.dshChatDemo') ?? ctx.remote.dshChatDemo
+  // A client may hot-reload before its Host. Both a missing endpoint and an
+  // owner rejection can arrive as gateway/internal on older DSH carriers.
+  function settingsFailure(error) {
+    const code=error?.code
+    const message=typeof error?.message==='string'?error.message:''
+    if(code==='remote-access/denied'||message.includes('仅限本机所有者使用')||message.includes('remote-access/denied'))
+      return {message:'Chat 设置仅限本机所有者使用。请从本机 DSH NEXT 打开。'}
+    if(['gateway/invocation-unavailable','gateway/method-unavailable','gateway/service-unavailable',
+        'gateway/definition-unavailable','gateway/lookup-not-found','gateway/provider-mismatch'].includes(code)||
+       /no active Remote method exports this endpoint|dshChatDemo\/settings.*(?:not registered|not found)/i.test(message))
+      return {retry:true,message:'Chat 设置接口尚未加载。请重试；如果刚更新过插件，请从托盘完全退出 DSH NEXT，再重新打开。'}
+    if(['gateway/peer-disposed','gateway/context-unavailable','gateway/lookup-unavailable','gateway/internal'].includes(code)||
+       /disconnected|connection (?:closed|lost)|failed to fetch|networkerror/i.test(message))
+      return {retry:true,message:'暂时无法连接 Chat 设置服务。请重试；如果刚更新过插件，请完全退出并重新打开 DSH NEXT。'}
+    return {message:'未能访问 Chat 设置，请检查插件状态并重试。'}
+  }
+  async function settings(q) {
+    // Only repeat reads. A timed-out write may already have been committed.
+    const delays=q.op==='read'?[200,600]:[]
+    for(let attempt=0;;attempt++){
+      let result
+      try{
+        const current=ctx.get?.('remote.dshChatDemo')??bridge
+        result=typeof current?.settings==='function'
+          ?await current.settings(q):{ok:false,error:{code:'gateway/method-unavailable'}}
+      }catch(error){result={ok:false,error}}
+      if(result?.ok){
+        if(result.value?.error)throw Error(result.value.error)
+        if(!Array.isArray(result.value?.skills)||typeof result.value.path!=='string')
+          throw Error('Chat 设置返回的格式不兼容。请检查插件版本并重新打开 DSH NEXT。')
+        return result.value
+      }
+      const failure=settingsFailure(result?.error)
+      if(!failure.retry||attempt>=delays.length)throw Error(failure.message)
+      await new Promise(resolve=>setTimeout(resolve,delays[attempt]))
+    }
+  }
   return {
-    async settings(q){
-      const result=await bridge.settings(q)
-      if(!result.ok)throw Error('无法访问 Chat 设置，请确认本机所有者权限')
-      if(result.value?.error)throw Error(result.value.error)
-      return result.value
-    },
+    settings,
     async branch(q){
       const result=await bridge.branch(q)
       if(!result?.ok||!result.value)throw Error('无法更新分支，请确认会话空闲并重试')
