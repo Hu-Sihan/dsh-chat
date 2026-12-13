@@ -476,3 +476,18 @@ test('P33 | docked Chat uses existing workspace, handles Windows folder case and
   await fs.symlink(join(root,'original'),join(root,folder),process.platform==='win32'?'junction':'dir')
   await assert.rejects(rpc.pool(q),/不是普通目录/)
 })
+
+test('P35 | export tool refuses paths, oversized content and unknown fields',async()=>{
+ const {attachmentAgent}=await import('../src/attachment-agent.mjs')
+ const {outputScope}=await import('../src/native-files.mjs')
+ const ctx={get:()=>({list:()=>[{id:'W',sessionIds:['other']}]})}
+ assert.equal(outputScope(ctx,{sessionId:'S',body:'生成文件',source:{kind:'user'}}),undefined)
+ for(const args of [{name:'../a.md'},{name:'hello.exe'},{name:'a.txt',path:'file.txt'},{name:'too.md',content:'x'.repeat(131073)},{name:'invalid.json'}]){
+   const outputs=[]
+   const agent=attachmentAgent(ctx,{workspace:'W',locations:[]},null,new AbortController().signal,{},outputs,true)
+   const result=await agent.run({name:'create_file',id:'1',arguments:{content:'text',...args}}).next()
+   assert.ok(result.value.isError)
+   assert.equal(agent.tools(),undefined)
+   assert.deepEqual(outputs,[])
+ }
+})

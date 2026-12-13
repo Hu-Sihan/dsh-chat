@@ -193,6 +193,7 @@ function nativeChat(ctx,frame,post,refs,drafts,rpc){
         rootMessageId:graph?.missing&&info.hasMore?null:graph?.rootMessageId,messages:graph?.messages,hasMore:info.hasMore,loadingOlder:info.loadingOlder,
         selection:state(id)?.projectionValues?.modelSelection?.next})
     }
+    const stopDrop=chatFileDrop(frame,()=>attached===entry&&ui.mainReference?.sessionId===id)
     const stop=session.subscribe(schedule)
     const stopFeed=feed?.subscribe(schedule)
     sync()
@@ -201,6 +202,7 @@ function nativeChat(ctx,frame,post,refs,drafts,rpc){
     const unpaint=docked?dockNative(frame,stage,start):null
     return ()=>{
       stop()
+      stopDrop()
       stopFeed?.()
       removeTab?.()
       cancelAnimationFrame(tick)

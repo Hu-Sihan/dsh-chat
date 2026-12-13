@@ -1,7 +1,8 @@
 import { lookup } from './skills.mjs'
 
 export const PRESET = 'dsh-chat'
-const BASE = '你是一个纯对话助手。根据对话内容回答问题。你无法读取工作区、使用工具、访问网络或执行操作。不要声称已执行这些操作。'
+const BASE = '你是 DSH Chat 助手。你可以回答问题、处理用户提供的会话附件，按要求生成新文件。实际能力以本轮提供的工具为准。只把成功返回的结果说成已完成。不能直接修改工作区原件、浏览任意路径、运行命令或联网。用户要求修改文件时，优先处理附件并交付新副本；若所需附件尚未授权，请提示拖入文件或用 @ 从附件中选择，不要笼统拒绝文件处理。'
+const LEGACY = '你是一个纯对话助手。根据对话内容回答问题。你无法读取工作区、使用工具、访问网络或执行操作。不要声称已执行这些操作。'
 const fail = reason => { throw new Error('DSH_CHAT: ' + reason) }
 const empty = x => x === undefined || (Array.isArray(x) && x.length === 0)
 const text = block => block?.type === 'text' && typeof block.text === 'string'
@@ -38,7 +39,24 @@ export function restorePrompt(session, find=lookup) {
 }
 
 // Never keep a removed or replaced custom skill active in a live or restored session.
+// Upgrade only the exact old base. The complete skill suffix is still
+// checked against its registered version; do not import arbitrary prompts.
+function upgrade(value){
+  return value===LEGACY?BASE:value?.startsWith?.(LEGACY+'\n\n[Chat Skill ')?BASE+value.slice(LEGACY.length):value
+}
+export function refreshPrompts(options){
+  let changed=false
+  const messages=options.messages.map(m=>{
+    if(m.role!=='system'||m.content?.length!==1||!text(m.content[0]))return m
+    const value=upgrade(m.content[0].text)
+    if(value===m.content[0].text)return m
+    changed=true
+    return {...m,content:[{...m.content[0],text:value}]}
+  })
+  return changed?{...options,messages}:options
+}
 export function currentPrompt(saved,find=lookup) {
+  saved=upgrade(saved)
   if (saved === BASE) return BASE
   const id = saved?.match(/\[Chat Skill ([a-z][a-z0-9-]*) v/)?.[1]
   if (id && !lookup(id) && find!==lookup && (!find(id)||saved!==promptFor(id,find))) return BASE
@@ -52,7 +70,7 @@ export function checkHistory(list,find=lookup) {
     if (!Array.isArray(msg.content)) fail('无效的消息格式')
     switch (msg.role) {
       case 'system': {
-        const value = msg.content[0]?.text
+        const value = upgrade(msg.content[0]?.text)
         const id = typeof value === 'string' && value.match(/\[Chat Skill ([a-z][a-z0-9-]*) v/)?.[1]
         if (msg.source?.kind !== 'system-prompt' || msg.content.length !== 1 || !text(msg.content[0]) ||
             (value !== BASE && (!id || promptFor(id,find) !== value))) fail('额外系统提示')

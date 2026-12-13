@@ -1,8 +1,8 @@
 import {chatSettings} from './settings.mjs'
 import {branchHost,branchOptions} from './branch-host.mjs'
-import { nativeFiles } from './native-files.mjs'
+import { nativeFiles, outputScope } from './native-files.mjs'
 import { mountDemoHost } from './demo-host.mjs'
-import { PRESET, currentPrompt, chatStream, checkHistory, restorePrompt, splitInput } from './policy.mjs'
+import { PRESET, refreshPrompts, currentPrompt, chatStream, checkHistory, restorePrompt, splitInput } from './policy.mjs'
 import { prepareHistory, retryBody } from './history.mjs'
 
 export const name = 'dsh-chat'
@@ -111,14 +111,15 @@ export function apply(ctx) {
     const binding = bindings.get(agent)
     if (agent.status !== 'running' || !binding?.ready) throw Error('DSH_CHAT: 缺少本轮授权')
     binding.ready = false
-    const grant=binding.files
+    const grant=binding.files??outputScope(ctx,binding)
     binding.files=undefined
-    const request=branchOptions(agent.session,options)
+    const selected=branchOptions(agent.session,options)
+    const request=refreshPrompts(selected)
     if(request===options)return chatStream(options,binding,grant?()=>files.stream(ctx,grant,options,agent.session,binding):next)
     checkHistory(options.messages,find)
     // AgentLoop's snapshot is immutable. Send a separate filtered request
     // through the same DSH adapter and keep the original turn receipt.
-    return chatStream(request,{...binding,branch:true},grant?()=>files.stream(ctx,grant,request,agent.session,binding):()=>{
+    return chatStream(request,{...binding,branch:selected!==options},grant?()=>files.stream(ctx,grant,request,agent.session,binding):()=>{
       projected.add(request)
       return ctx.llm.stream(request)
     })

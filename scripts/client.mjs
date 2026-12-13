@@ -28,7 +28,7 @@ if (legacy) {
   }
   // Archived Demo behavior is available to regression tests only. The
   // shipping plugin contains no legacy sidebar or fallback session path.
-  const modules=['chat-settings','demo-rpc','draft-cards','references','work-mentions','attachment-bridge','shared-input','outline','branch-model','native-tree','native-messages','native-session','embed']
+  const modules=['chat-settings','demo-rpc','draft-cards','references','work-mentions','attachment-bridge','shared-input','outline','branch-model','native-tree','native-messages','file-drop','native-session','embed']
   const render=names=>assemble('entry','// @demo-modules',names)
     .replace('/* @demo-html */',()=>JSON.stringify(html).replace(/<\/script/gi,'<\\/script'))
   bundle=render(modules)

@@ -108,3 +108,19 @@ test('Preset requires an empty inherited tool list and installs a final denial g
   assert.match(guard({}), /禁止/)
   for (const fn of dispose.reverse()) fn()
 })
+
+test('P35 | legacy base and exact skills migrate without accepting changed instructions',async()=>{
+  const {currentPrompt,refreshPrompts,checkHistory}=await import('../src/policy.mjs')
+  const old='你是一个纯对话助手。根据对话内容回答问题。你无法读取工作区、使用工具、访问网络或执行操作。不要声称已执行这些操作。'
+  const active=promptFor('off'),skill=promptFor('translate'),prior=old+skill.slice(active.length)
+  assert.match(active,/处理.*附件/)
+  assert.doesNotMatch(active,/纯对话助手|无法读取工作区/)
+  assert.equal(currentPrompt(prior),skill)
+  assert.equal(restorePrompt({snapshotEvents:()=>[{type:'system/message',data:{message:prompt(old)}}]}),active)
+  const input={messages:[prompt(old),user(old),prompt(prior)]}
+  assert.equal(checkHistory(input.messages),skill)
+  assert.deepEqual(refreshPrompts(input).messages.map(m=>m.content[0].text),[active,old,skill])
+  assert.equal(input.messages[0].content[0].text,old)
+  assert.throws(()=>currentPrompt(prior+'!'),/DSH_CHAT/)
+  assert.throws(()=>checkHistory([prompt(old+'!')]),/DSH_CHAT/)
+})

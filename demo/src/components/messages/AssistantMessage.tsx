@@ -67,7 +67,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       )}
       {!refused && nativeHost && message.calls?.map(call=>{
         const status=call.status==='running'&&!streaming?'cancelled':call.status
-        const title=call.tool==='read_attachment'?'读取附件':operations[call.operation]||'处理附件'
+        const title=call.tool==='create_file'?'生成文件':call.tool==='read_attachment'?'读取附件':operations[call.operation]||'处理附件'
         return <div key={call.index} data-dc-tool={call.tool} data-state={status} title={call.tool}
           className={styles.tool} role="status">
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">

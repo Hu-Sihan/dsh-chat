@@ -56,7 +56,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     window.addEventListener('dc-flush-images',flush)
     return ()=>window.removeEventListener('dc-flush-images',flush)
   },[sessionId])
-  const attach = (list: FileList | null) => {
+  const attach = (list: FileList | File[] | null) => {
     if (!list?.length || importingHistory || (reading && !pending.current)) return
     const files=Array.from(list)
     setReading(true)
@@ -73,6 +73,16 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     })
     pending.current=task
   }
+  useLayoutEffect(() => {
+    if(!nativeHost||!native)return
+    const receive=(e:Event)=>{
+      const {files,folder}=(e as CustomEvent).detail
+      if(folder){setFileError(en?'Choose files, not folders.':'请拖入具体文件，暂不支持文件夹。');return}
+      attach(files)
+    }
+    window.addEventListener('dc-attachment-drop',receive)
+    return ()=>window.removeEventListener('dc-attachment-drop',receive)
+  },[key,native?.id,reading,importingHistory,en])
   useLayoutEffect(() => { setFileError('') }, [key])
   const togglesRef = useRef<HTMLDivElement>(null)
   const composing = useRef(false)
@@ -187,6 +197,8 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   return (
     <div
       data-dc-input={sessionId === null ? '' : undefined}
+      data-dc-drop-lang={en?'en':'zh'}
+      data-dc-drop-blocked={importingHistory||(reading&&!pending.current)||attachments.length>=5}
       className={clsx(styles.wrapper, sessionId === null ? styles.home : styles.session)}
       onClick={(event) => {
         if (event.target === event.currentTarget) {

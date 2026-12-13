@@ -567,3 +567,43 @@ test('P34 | real Chat JSONL replays scoped attachment cards and file calls, not 
  a=await h.open(id,CHAT,true)
  check()
 })
+
+test('P35 | native Chat can export a new file with no input, without modifying the original',async t=>{
+ const fs=await import('node:fs/promises')
+ const root=await mkdtemp(join(tmpdir(),'chat-p35-'))
+ t.after(()=>fs.rm(root,{recursive:true,force:true}))
+ const h=await harness(undefined,true)
+ t.after(h.close)
+ const id='export-text',a=await h.open(id)
+ const dir={id:'W',sessionIds:[id],path:root}
+ h.ctx.provide('workspaceRegistry',{list:()=>[dir],get:w=>w==='W'?dir:undefined})
+ await fs.writeFile(join(root,'摘要.md'),'原件')
+ const normal=h.adapter.stream.bind(h.adapter)
+ let calls=0
+ h.adapter.stream=async function*(options){
+   for(const m of options.messages.filter(m=>m.role==='system'))
+     assert.doesNotMatch(m.content[0].text,/纯对话助手|无法读取工作区/)
+   if(!options.tools)return yield* normal(options)
+   assert.deepEqual(options.tools.map(t=>t.name),['create_file'])
+   assert.match(prompt(options),/create_file/)
+   calls++
+   yield {type:'block-start',index:0,blockType:'tool-call'}
+   yield {type:'block-end',index:0,block:{type:'tool-call',id:'create',name:'create_file',arguments:JSON.stringify({name:'摘要.md',content:'# 新内容'})}}
+   yield {type:'finish',reason:{kind:'tool-calls'}}
+ }
+ ok(await h.send(a,'你能做什么？'))
+ assert.equal(calls,0)
+ ok(await h.send(a,'请生成一个 Markdown 文件，命名为摘要.md'))
+ assert.equal(calls,1)
+ const events=a.session.snapshotEvents()
+ const body=events.findLast(e=>e.type==='assistant/message').data.message.content.map(b=>b.text).join('')
+ const location=body.match(/attach:\/\/([a-f0-9]{64}\/content.md)/)?.[1]
+ assert.ok(location,body)
+ assert.equal(await fs.readFile(join(root,'.dsh','attachments','v1',location),'utf8'),'# 新内容')
+ assert.equal(await fs.readFile(join(root,'摘要.md'),'utf8'),'原件')
+ assert.deepEqual(await fs.readdir(join(root,'.dsh','chat')),[])
+ assert.deepEqual(events.filter(e=>e.type==='plugin:dsh-chat/tool').map(e=>[e.data.tool,e.data.status]),[['create_file','running'],['create_file','done']])
+ assert.doesNotMatch(JSON.stringify(events),/# 新内容/)
+ ok(await h.send(a,'谢谢'))
+ assert.equal(calls,1)
+})

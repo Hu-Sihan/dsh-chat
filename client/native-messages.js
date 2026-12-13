@@ -12,8 +12,8 @@ function nativeMessages(){
       }
       if(type==='plugin:dsh-chat/tool'){
         const step=steps.get('a:'+d.turn+':'+d.step)
-        if(!step||!Number.isInteger(d.index)||d.index<0||d.index>=5||
-          !['read_attachment','process_attachment'].includes(d.tool)||
+        if(!step||!Number.isInteger(d.index)||d.index<0||d.index>=6||
+          !['read_attachment','process_attachment','create_file'].includes(d.tool)||
           !['running','done','failed','cancelled'].includes(d.status))return
         const calls=step.reply.calls??=[]
         // Never pass arguments, input bytes, raw tool results or call ids to the UI.
