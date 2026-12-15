@@ -89,3 +89,9 @@ writeFileSync(join(work,'inputs.json'),JSON.stringify(Object.keys(result.metafil
 writeFileSync(join(work,'versions.json'),JSON.stringify({esbuild:version,packages:packages.map(key),sha256:sha(html)},null,2)+'\n')
 console.log('Built temp/demo-build/app.html',Buffer.byteLength(html),'bytes, gzip',gzipSync(html).length,'bytes')
 
+
+// Reuse the demo's pinned ZIP codec in the plugin without a runtime npm install.
+const fflate=search.map(path=>join(path,'fflate')).find(dir=>existsSync(join(dir,'LICENSE')))
+await build({stdin:{contents:"export {zipSync} from 'fflate'",resolveDir:root},
+  nodePaths:search,bundle:true,platform:'browser',format:'esm',minify:true,
+  banner:{js:'/* fflate: '+read(join(fflate,'LICENSE'))+' */'},outfile:join(root,'src','zip.mjs')})

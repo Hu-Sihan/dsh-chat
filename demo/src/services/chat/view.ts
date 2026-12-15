@@ -243,8 +243,8 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
       return
     }
     if (block.type === 'thinking') {
-      // 相邻思考块沿用同一个圆点和 Markdown；原始块与签名不变。
-      if (mergedThinking) {
+      // 原生 Chat 每个思考块都是独立步骤；仅 Demo 合并连续分片。
+      if (mergedThinking && !reply.calls?.length) {
         mergedThinking.blocks.push(block)
       } else if (block.thinking) {
         flushPreamble()

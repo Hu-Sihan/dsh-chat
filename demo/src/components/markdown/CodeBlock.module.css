@@ -45,3 +45,27 @@
     height: 14px;
   }
 }
+
+.widget {
+  padding: 18px 22px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-base);
+  overflow-wrap: anywhere;
+  font: 14px/1.65 system-ui,sans-serif;
+  white-space: normal;
+  contain: content;
+  max-height: 480px;
+  overflow: auto;
+  accent-color: #4876ea;
+}
+.widget h3 { font-size: 18px; margin: 0 0 12px; }
+.widget label { display: block; margin: 12px 0; }
+.control { display: flex; gap: 12px; align-items: center; }
+.control b { min-width: 3ch; text-align: end; }
+.widget input[type=range] { width: 100%; min-width: 0; cursor: pointer; }
+.widget output { font-size: 1.35em; color: #5989f4; font-variant-numeric: tabular-nums; font-weight: 600; }
+.widget button, .widget select, .widget input[type=number] {
+  border: 1px solid #8885; border-radius: 9px; padding: 5px 14px; color: inherit; background: #8881;
+}
+.widget button { cursor: pointer; margin-top: 8px; }
+.widget button:hover { background: #8883; }

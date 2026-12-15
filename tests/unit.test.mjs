@@ -102,6 +102,11 @@ test('Preset requires an empty inherited tool list and installs a final denial g
   const stub = ()=>()=>{}
   let guard
   apply({ effect:fn=>dispose.push(fn()), tools:{
+    setExecutor(executor){
+      assert.deepEqual(executor.describe([]),{schemas:[]})
+      assert.throws(()=>executor.describe([{name:'outside'}]),/额外工具/)
+      return stub()
+    },
     restrict(filter){assert.deepEqual(filter.allow,[]);return stub()},
     guard(fn){guard=fn;return stub()}
   },systemPrompt:{suppressRuntimeContext:stub,context:stub,section:stub,getSectionOrder:()=>0,getContextOrder:()=>0} })
@@ -123,4 +128,18 @@ test('P35 | legacy base and exact skills migrate without accepting changed instr
   assert.equal(input.messages[0].content[0].text,old)
   assert.throws(()=>currentPrompt(prior+'!'),/DSH_CHAT/)
   assert.throws(()=>checkHistory([prompt(old+'!')]),/DSH_CHAT/)
+})
+
+test('P49 | model notices are not questions, foreign tails still fail',async()=>{
+  const {branchOptions}=await import('../src/branch-host.mjs')
+  const {chatDialogue}=await import('../src/history.mjs')
+  const question=user('你好'),other={...question,id:'q2'}
+  const session={snapshotEvents:()=>[
+    {type:'plugin:dsh-chat/path',ignorable:true,data:{v:1,tip:null}},
+    {type:'user/message',surfaceOp:'append',data:question}
+  ]}
+  const notice={...other,source:{kind:'model-selection',form:'notice'}}
+  assert.deepEqual(chatDialogue([question,notice]),[question])
+  for(const tail of [other,{...other,source:{kind:'model-selection'}},{...other,source:{kind:'runtime-context',form:'notice'}}])
+    assert.throws(()=>branchOptions(session,{messages:chatDialogue([question,tail])}),/分支末尾/)
 })

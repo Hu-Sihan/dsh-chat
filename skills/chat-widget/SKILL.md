@@ -1,0 +1,1 @@
+制作可直接操作的内联交互组件时，返回一个 Markdown 围栏，语言必须是 html-widget。不要生成文件或普通 JS 源码。用 HTML 片段：h3 标题，p、div、strong、span、label 包裹控件，input 仅 range/number/checkbox，select 配数值 option。每个控件用唯一英文 name，滑块写 min/max/step/value。使用 <output data-calc="变量算式"></output> 实时显示结果，可多处使用；算式仅限数字、控件 name、括号和 +-*/^，复选框为 1/0。不用脚本、样式、事件属性或外链。用 <button type="reset">重置</button>。只给可用的交互，不虚构运行记录。

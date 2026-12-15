@@ -20,10 +20,16 @@ function useTranscript(id?: string) {
     const root=host.shadowRoot??host.attachShadow({mode:'open'})
     const style=host.ownerDocument.createElement('style')
     style.textContent=Array.from(document.querySelectorAll('style'),s=>s.textContent).join('\n')
-      .replaceAll(':root',':host').replace(/(^|[{},\s])body(?=[.\s,{:\[])/g,'$1[data-dc-messages]')
+      .replaceAll('KaTeX_','DSHChatKaTeX_').replaceAll(':root',':host').replace(/(^|[{},\s])body(?=[.\s,{:\[])/g,'$1[data-dc-messages]')
+    // Chromium resolves @font-face in the portal's document, not its shadow tree.
+    const fonts=host.ownerDocument.createElement('style')
+    fonts.textContent=Array.from(document.styleSheets).flatMap(sheet=>
+      Array.from(sheet.cssRules).filter(rule=>rule.type===CSSRule.FONT_FACE_RULE&&rule.cssText.includes('KaTeX_'))
+        .map(rule=>rule.cssText.replaceAll('KaTeX_','DSHChatKaTeX_'))).join('\n')
+    host.append(fonts)
     root.append(style)
     setTarget({root,scroll})
-    return ()=>{style.remove()}
+    return ()=>{style.remove();fonts.remove()}
   },[host,scroll])
   return target?.root.host===host?target:undefined
 }

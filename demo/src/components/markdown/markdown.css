@@ -220,7 +220,18 @@
   }
 }
 
+.ds-math-source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: monospace;
+}
+
+.ds-markdown-math.katex-display > .katex {
+  min-width: max-content;
+}
+
 .ds-markdown-math.katex-display {
+  box-sizing: border-box;
   display: block;
   text-align: center;
   overflow-x: auto;

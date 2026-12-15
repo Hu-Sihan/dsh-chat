@@ -342,7 +342,7 @@ test('P31 | real gateway, owner-only settings and scoped text processing result'
  host.provide('workspaceRegistry',{get:key=>key==='A'?{path:root,sessionIds:['turn1']}:undefined,
    initializeDefault:async()=>({path:root})})
  const view=await rpc.settings({op:'read'})
- assert.deepEqual(view.skills.filter(s=>s.builtin).map(s=>s.id),['explain','translate'])
+ assert.deepEqual(view.skills.filter(s=>s.builtin).map(s=>s.id),['chat-code', 'chat-data', 'chat-format', 'chat-math', 'chat-office', 'chat-plan', 'chat-review', 'chat-study', 'chat-summary', 'chat-widget', 'chat-write', 'explain', 'translate'])
  assert.equal(view.defaultPath,join(root,'.dsh','chat'))
  peer.principal={kind:'guest'}
  await assert.rejects(rpc.settings({op:'read'}))

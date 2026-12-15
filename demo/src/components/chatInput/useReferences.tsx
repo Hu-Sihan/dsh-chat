@@ -2,6 +2,7 @@ import {useLayoutEffect,useState,useRef} from 'react'
 import {createPortal} from 'react-dom'
 import {getDraft,setDraftText,setDraftFiles,readDraftFiles} from '../../services/chat/drafts.js'
 import {links,poolEvent} from '../../services/chat/pool.js'
+import {sentLinkStyle} from './draft-cards.js'
 import styles from './ChatInput.module.css'
 
 type Row={md:string;name:string;section:string;hint:string;id?:string;location?:string}
@@ -141,7 +142,7 @@ export function ReferenceText({text}:{text:string}){
     parts.push(text.slice(from,t.start),<span key={t.start} data-dc-ref={t.url.split(':')[0]} role="link" tabIndex={0}
       onClick={e=>{if(!e.shiftKey&&window.getSelection()?.isCollapsed)poolEvent({op:'activate',md:t.raw})}}
       onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();poolEvent({op:'activate',md:t.raw})}}}
-      title={t.title} style={{cursor:'pointer',userSelect:'all',color:'var(--dsw-alias-brand-text,#456be0)',background:'#6688ff12',borderRadius:5,padding:'1px 3px'}}>{t.name}</span>)
+      title={t.title} style={t.url.startsWith('attach://')?sentLinkStyle():{cursor:'pointer',userSelect:'all',color:'var(--dsw-alias-brand-text,#456be0)',background:'#6688ff12',borderRadius:5,padding:'1px 3px'}}>{t.name}</span>)
     from=t.end
   }
   return <>{parts}{text.slice(from)}</>

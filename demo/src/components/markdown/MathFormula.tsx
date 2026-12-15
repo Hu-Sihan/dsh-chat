@@ -15,8 +15,8 @@ type MathHtmlResult = {
 const noop = () => {}
 
 /** KaTeX 渲染公式；出错时保留上次成功的结果（流式中公式未写完），没有则展示原文 */
-const useMathHtml = (input: string, isInline: boolean): MathHtmlResult => {
-  const previousResultRef = useRef<MathHtmlResult | null>(null)
+const useMathHtml = (input: string, isInline: boolean, loading = false): MathHtmlResult => {
+  const previousResultRef = useRef<(MathHtmlResult & {input:string}) | null>(null)
   const katexRef = useRef(ensureKatex())
   const [katex, setKatex] = useState<Katex | null>(
     katexRef.current instanceof Promise ? null : katexRef.current
@@ -35,21 +35,23 @@ const useMathHtml = (input: string, isInline: boolean): MathHtmlResult => {
     try {
       const [prefix, suffix] = KATEX_WRAPPER[isInline ? 'inline' : 'display']
       const html = katex
-        .renderToString(input, { throwOnError: true, strict: false, displayMode: !isInline })
+        .renderToString(input, { throwOnError: true, strict: false, trust: false, maxSize: 50, displayMode: !isInline })
         .slice(prefix.length, -suffix.length)
       const result = { html, renderMode: 'katex' } as const
-      previousResultRef.current = result
+      previousResultRef.current = { ...result, input }
       return result
     } catch {
-      return previousResultRef.current ?? { html: input, renderMode: 'fallback' }
+      const previous = previousResultRef.current
+      if (loading && previous && input.startsWith(previous.input)) return previous
+      return { html: input, renderMode: 'fallback' }
     }
-  }, [input, isInline, katex])
+  }, [input, isInline, katex, loading])
 }
 
-export const MathBlock = memo(function MathBlock({ value }: { value: string }) {
-  const { html, renderMode } = useMathHtml(value, false)
+export const MathBlock = memo(function MathBlock({ value, loading }: { value: string; loading?: boolean }) {
+  const { html, renderMode } = useMathHtml(value, false, loading)
   if (renderMode === 'fallback') {
-    return <p className="ds-markdown-paragraph">{html}</p>
+    return <pre className="ds-math-source">{html}</pre>
   }
   return (
     <span className="katex-display ds-markdown-math">

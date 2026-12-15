@@ -17,7 +17,19 @@ const Html = memo(function Html({ value }: { value: string }) {
   if (/^<br\s*\/?>$/i.test(value)) {
     return <br />
   }
-  return <span className="ds-markdown-html">{value}</span>
+  // Parse inertly. Only rebuild known formatting elements; never copy attributes.
+  const template=document.createElement('template')
+  template.innerHTML=value
+  const allowed=new Set('p div span ul ol li em strong b i u s mark small sub sup code pre blockquote br hr h1 h2 h3 h4 table thead tbody tr td th details summary'.split(' '))
+  function render(node:Node,key:number,depth=0):ReactNode{
+    if(node.nodeType===3)return node.textContent
+    if(!(node instanceof Element)||depth>32)return null
+    const tag=node.localName
+    if(tag==='img')return <ImageAsLink key={key} node={{type:'image',url:node.getAttribute('src')||'',alt:node.getAttribute('alt')}}/>
+    if(!allowed.has(tag))return null
+    return createElement(tag,{key},...(tag==='br'||tag==='hr'?[]:Array.from(node.childNodes,(n,i)=>render(n,i,depth+1))))
+  }
+  return <>{Array.from(template.content.childNodes,(n,i)=>render(n,i))}</>
 })
 
 const List = memo(function List({ node, loading }: { node: ListNode; loading: boolean }) {
@@ -166,7 +178,7 @@ const MarkdownBlockContentOrDefinitionContent = memo(
     return nodes.map((node, index) => {
       switch (node.type) {
         case 'math':
-          return <MathBlock key={index} value={node.value} />
+          return <MathBlock key={index} value={node.value} loading={loading} />
         case 'thematicBreak':
           return <hr key={index} />
         case 'blockquote':

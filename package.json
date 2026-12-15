@@ -1,6 +1,6 @@
 {
   "name": "dsh-chat",
-  "version": "0.36.0-alpha.1",
+  "version": "0.51.0-alpha.1",
   "description": "Chat layout, skills and scoped file processing for DSH NEXT",
   "repository": {"type":"git","url":"git+https://github.com/Hu-Sihan/dsh-chat.git"},
   "type": "module",
@@ -34,6 +34,7 @@
     "skills",
     "cordis.patch.yml",
     "README.md",
+    "demo/src/services/chat/references.js",
     "demo/LICENSE"
   ],
   "engines": {
@@ -41,7 +42,7 @@
   },
   "scripts": {
     "build": "node scripts/skills.mjs && node scripts/build-demo.mjs && node scripts/client.mjs",
-    "test": "node --test tests/references.test.mjs tests/unit.test.mjs tests/branches.test.mjs tests/transcript.test.mjs spikes/chat-policy.test.mjs",
+    "test": "node --test tests/analysis.test.mjs tests/references.test.mjs tests/unit.test.mjs tests/branches.test.mjs tests/transcript.test.mjs spikes/chat-policy.test.mjs",
     "test:host": "node --test tests/host.test.mjs",
     "test:loader": "node --test tests/client-loader.test.mjs",
     "test:browser": "node --test tests/demo-browser.test.mjs tests/embed.test.mjs tests/sidebar.test.mjs",

@@ -36,7 +36,7 @@ function validRequest(request) {
   const {provider,model,reasoningEffort,skill,messages} = request
   return label(provider) && label(model) && (reasoningEffort === undefined || label(reasoningEffort)) &&
     (request.thinking === undefined || typeof request.thinking === 'boolean') &&
-    (skill === undefined || skill === 'off' || skill === 'explain' || skill === 'translate') &&
+    (skill === undefined || skill === 'off' || !!lookup(skill)) &&
     Array.isArray(messages) && messages.length % 2 === 1 &&
     messages.every((m,i)=>fields(m,['role','content'])&&m.role===(i%2?'assistant':'user')&&label(m.content)) &&
     (request.scope===undefined||validScope(request.scope,messages.at(-1).content))
@@ -208,7 +208,7 @@ export function mountDemoHost(ctx,files,branches,settings) {
     async pool(request) {
       if(!owner(this.ctx)) throw Error('仅限本机所有者使用')
       try{
-        if(files&&['grant','revoke','wait'].includes(request?.op))return await files.request(request)
+        if(files&&['grant','search','revoke','wait'].includes(request?.op))return await files.request(request)
         return await pool(ctx,request,request?.chat===true&&request.draft===true?settings?.temporary:undefined)
       }catch(e){
         // Never forward native errors containing paths or attachment metadata.

@@ -112,15 +112,17 @@ function checkRequest(options, binding) {
 
 export async function* chatStream(options, binding, next) {
   checkRequest(options, binding)
-  let done = false
+  let done = false,called=false
   const written = new Set()
   for await (const frame of next()) {
     if (done) fail('流结束后出现额外事件')
     switch (frame.type) {
       case 'block-start':
+        if(binding.native&&frame.blockType==='tool-call'){called=true;break}
         if (!reply(frame.blockType)) fail('模型尝试调用工具或返回不支持的内容')
         break
       case 'block-end':
+        if(binding.native&&frame.block?.type==='tool-call')break
         if (!reply(frame.block?.type)) fail('不允许的回复块')
         if (frame.block.type === 'text') {
           if (frame.block.text.trim()) written.add(frame.index)
@@ -130,9 +132,13 @@ export async function* chatStream(options, binding, next) {
       case 'text-delta':
         if (frame.text.trim()) written.add(frame.index)
         break
+      case 'tool-call-delta':
+        if(!binding.native||!called)fail('不允许的工具流')
+        break
       case 'reasoning-delta':
       case 'usage': break
       case 'finish':
+        if(called&&frame.reason?.kind==='tool-calls'){done=true;break}
         if (!['stop', 'max-tokens', 'error', 'aborted'].includes(frame.reason?.kind)) fail('不允许的结束原因')
         done = true
         if (!written.size && ['stop', 'max-tokens'].includes(frame.reason.kind)) {

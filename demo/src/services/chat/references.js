@@ -41,10 +41,14 @@ export function referenceKit(){
     if(source==='skill')return link(label,'skill://'+uri(ref.replace(/^\//,'')))
     return link(label,'plugin://'+uri(source)+'/'+uri(ref))
   }
-  function parse(text){
+  function parse(text,legacy=false){
     const ranges=[]
-    const pattern=/\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\n\x60]*\x60|(?<![!\\])\[((?:\\.|[^\]\\\n]){1,1024})\]\((?:<([^<>\r\n"]+)>|((?:attach|file):\/\/[^\s()<>"]+(?: +[^\s()<>"]+)*|[^\s()<>"]+))(?:[ \t]+"((?:\\.|[^"\\\n])*)")?\)/gu
+    const pattern=/\x60{3}[\s\S]*?(?:\x60{3}|$)|\x60[^\n\x60]*\x60|(?<!\S)@"\.dsh\/attachments\/v1\/[a-f0-9]{64}\/content\.[a-zA-Z0-9]{1,10}"|(?<![!\\])\[((?:\\.|[^\]\\\n]){1,1024})\]\((?:<([^<>\r\n"]+)>|((?:attach|file):\/\/[^\s()<>"]+(?: +[^\s()<>"]+)*|[^\s()<>"]+))(?:[ \t]+"((?:\\.|[^"\\\n])*)")?\)/gu
     for(const m of text.matchAll(pattern)){
+      if(m[0].startsWith('@"')){
+        if(legacy)ranges.push({start:m.index,end:m.index+m[0].length,location:m[0].slice('@".dsh/attachments/v1/'.length,-1),name:''})
+        continue
+      }
       const url=m[2]??m[3]
       if(!url||!/^(?:attach|file|session|plugin|skill|https?):\/\/.+/u.test(url)||/[\u0000-\u001f]/.test(url))continue
       const unescape=s=>s.replace(/\\(.)/g,'$1')
@@ -55,6 +59,30 @@ export function referenceKit(){
       ranges.push({start:m.index,end:m.index+raw.length,raw,markdown,name:unescape(m[1]),url:normalized,title:unescape(m[4]??m[1])})
     }
     return ranges
+  }
+  // A trailing attachment paragraph belongs to the rail, including its separator.
+  function markTrailers(text,tokens,accept){
+    let end=text.length
+    for(let i=tokens.length-1;i>=0;i--){
+      const t=tokens[i]
+      if(t.end!==end||!accept(t))break
+      const sep=t.start===0?'':text.slice(0,t.start).match(/\r?\n\r?\n$/)?.[0]
+      if(sep===undefined)break
+      end=t.start-sep.length
+      t.trailerStart=end
+    }
+    return end
+  }
+  function workLinks(text,legacy=false){
+    const result=[]
+    for(const t of parse(text,legacy)){
+      if(t.location){result.push(t);continue}
+      if(!/^attach:\/\/[a-f0-9]{64}\/content\.[a-z0-9]{1,10}$/i.test(t.url))continue
+      const location=t.url.slice(9)
+      if(t.raw===attachment(t.name,location))result.push({...t,location})
+    }
+    if(legacy)markTrailers(text,result,()=>true)
+    return result
   }
   function clipboard(text){
     let result='',start=0
@@ -142,16 +170,11 @@ export function referenceKit(){
     }
     const order=locations??[...byLocation.keys()]
     const files=[...new Set(order)].map(id=>byLocation.get(id)).filter(Boolean)
-    let end=text.length
-    for(const t of tokens.reverse()){
+    const end=markTrailers(text,tokens,t=>{
       const loc=t.url.slice(9)
-      if(t.end!==end||!byLocation.has(loc)||t.raw!==attachment(t.name,loc))break
-      if(t.start===0){end=0;break}
-      const sep=text.slice(0,t.start).match(/\r?\n\r?\n$/)
-      if(!sep)break
-      end=t.start-sep[0].length
-    }
+      return byLocation.has(loc)&&t.raw===attachment(t.name,loc)
+    })
     return {files,body:text.slice(0,end)}
   }
-  return {parse,clipboard,link,attachment,stored,session,convert,encode,restore,supported,project,sentParts}
+  return {parse,workLinks,clipboard,link,attachment,stored,session,convert,encode,restore,supported,project,sentParts}
 }

@@ -9,6 +9,7 @@ import {
 import { IconCheckOutline16, IconCopyOutline16 } from '../base/icons.js'
 import { showToast } from '../base/toastState.js'
 import { copyText } from '../../utils/clipboard.js'
+import { Widget } from './Widget.js'
 import { MermaidDiagram } from './MermaidDiagram.js'
 import styles from './CodeBlock.module.css'
 
@@ -25,18 +26,19 @@ const CodeInfoRow = ({
   onToggleDiagram?: () => void
 }) => {
   const t = useTranslate()
+  const widget=infostring.toLowerCase()==='html-widget'
   const [copied, setCopied] = useState(false)
   return (
     <div className={styles.container}>
       {onToggleDiagram ? (
-        <div className="md-code-block-switch" aria-label={t('mermaidSwitchLabel')}>
+        <div className="md-code-block-switch" aria-label={widget?'交互组件':t('mermaidSwitchLabel')}>
           <button
             type="button"
             className={styles.button}
             aria-pressed={showDiagram}
             onClick={() => !showDiagram && onToggleDiagram()}
           >
-            {t('mermaidDiagram')}
+            {widget?'预览':t('mermaidDiagram')}
           </button>
           <button
             type="button"
@@ -44,7 +46,7 @@ const CodeInfoRow = ({
             aria-pressed={!showDiagram}
             onClick={() => showDiagram && onToggleDiagram()}
           >
-            {t('mermaidCode')}
+            {widget?'代码':t('mermaidCode')}
           </button>
         </div>
       ) : (
@@ -79,6 +81,7 @@ export const CodeBlock = memo(function CodeBlock({
   infostring: string
   loading?: boolean
 }) {
+  const widget=infostring.toLowerCase()==='html-widget'&&!loading
   const isMermaid = infostring.toLowerCase() === 'mermaid'
   const [showDiagram, setShowDiagram] = useState(true)
   // 语言包注册在全局 Prism 上，每次渲染直接判断；加载完成后触发一次重渲染
@@ -110,10 +113,10 @@ export const CodeBlock = memo(function CodeBlock({
           code={code}
           infostring={infostring}
           showDiagram={showDiagram}
-          onToggleDiagram={isMermaid ? () => setShowDiagram((show) => !show) : undefined}
+          onToggleDiagram={widget||isMermaid ? () => setShowDiagram((show) => !show) : undefined}
         />
       </div>
-      {isMermaid && showDiagram ? (
+      {widget && showDiagram ? <Widget key={code} code={code}/> : isMermaid && showDiagram ? (
         <MermaidDiagram code={code} loading={loading} />
       ) : (
         <pre dangerouslySetInnerHTML={{ __html: renderedHtml }}></pre>

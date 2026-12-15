@@ -23,6 +23,15 @@ async function bytes(path,limit){
   if(!st.isFile()||st.nlink!==1||st.size>limit) throw Error('Invalid object')
   return readFile(path)
 }
+export async function withScratch(ctx,workspace,work){
+  const path=ctx.get('workspaceRegistry')?.get(workspace)?.path
+  if(!path||!isAbsolute(path))throw Error('Unknown workspace')
+  const stage=await child(await child(await realpath(path),'.dsh',true),'chat',true)
+  const dir=join(stage,'.job-'+randomUUID())
+  await mkdir(dir,{mode:0o700})
+  try{return await work(dir)}
+  finally{await rm(dir,{recursive:true,force:true,maxRetries:6,retryDelay:120})}
+}
 // Only registry roots and opaque handles cross the RPC. Never open a user-supplied path.
 export async function pool(ctx,q,temporary,signal){
   if(!q||typeof q.workspace!=='string'||!q.workspace) throw Error('Missing workspace')

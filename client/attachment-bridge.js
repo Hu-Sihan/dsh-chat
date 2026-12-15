@@ -244,7 +244,7 @@ function attachmentBridge(ctx,frame,current,remote,snapshot,showChat){
       const item=catalog.get(markdown)??catalog.get(md)
       const selected=documents(sessionId).find(f=>f.pathToken===markdown)
       if(selected?.pathRef)return open('reference',selected.pathRef,'file')
-      if(item?.workspace===workspace&&item.path)return open('reference',item.path,'file')
+      if(item?.workspace===workspace&&!item.location&&item.path)return open('reference',item.path,'file')
       const loc=url.slice(9)
       if(/^[a-f0-9]{64}\/content\.[a-z0-9]{1,10}$/i.test(loc))path='.dsh/attachments/v1/'+loc
       else if(item?.workspace===workspace&&item.desktop)path=item.desktop
@@ -308,7 +308,7 @@ function attachmentBridge(ctx,frame,current,remote,snapshot,showChat){
       async serialize(ref){
         if(ref.startsWith('md:'))return ref.slice(3)
         const row=catalog.get(ref)
-        if(row?.location)return '@".dsh/attachments/v1/'+row.location+'"'
+        if(row?.location)return ref
         if(row?.path)return row.path
         if(row?.pending)return '附件：'+row.name
         throw Error('附件已失效，请重新选择')
@@ -469,6 +469,11 @@ function attachmentBridge(ctx,frame,current,remote,snapshot,showChat){
   // Batch cold replay metadata lookups. Never fetch a document body to
   // render a badge. Only workspace-confirmed raster images need bytes.
   const listing=new Map()
+  function listSaved(workspace){
+    if(!listing.has(workspace))listing.set(workspace,call(workspace,{op:'list',query:''})
+      .finally(()=>listing.delete(workspace)))
+    return listing.get(workspace)
+  }
   async function sent(workspace,files){
     const fromCatalog=f=>{
       const item=catalog.get(f.md)
@@ -476,9 +481,7 @@ function attachmentBridge(ctx,frame,current,remote,snapshot,showChat){
     }
     let rows=[]
     if(files.some(f=>!fromCatalog(f))){
-      if(!listing.has(workspace))listing.set(workspace,call(workspace,{op:'list',query:''})
-        .finally(()=>listing.delete(workspace)))
-      rows=await listing.get(workspace)??[]
+      rows=await listSaved(workspace)??[]
     }
     return Promise.all(files.map(async f=>{
       const doc=fromCatalog(f)??rows.find(r=>r.location===f.location)
@@ -629,8 +632,7 @@ function attachmentBridge(ctx,frame,current,remote,snapshot,showChat){
       const missing=[]
       for(const f of draft.files.values()){
         if(refs.has(f.pathRef)||(f.pathToken&&refs.has(f.pathToken)))continue
-        const path=f.location?'@".dsh/attachments/v1/'+f.location+'"':f.pathRef
-        missing.push(path)
+        missing.push(f.location?kit.attachment(f.name,f.location):f.pathRef)
       }
       return forward(missing.length?[text,...missing].filter(Boolean).join('\n\n'):text)
     }
@@ -641,7 +643,108 @@ function attachmentBridge(ctx,frame,current,remote,snapshot,showChat){
       else delete service.sendSession
     }
   }
+  // Native Work owns the bubble and selection. Only the
+  // canonical pool link (or its old serialized spelling) is an attachment.
+  const slot='conversation.user.text.node'
+  const rule={id:'dsh-attachment',order:20,match(text,from){
+    if(!text.includes('attach://')&&!text.includes('.dsh/attachments/v1/'))return
+    const t=kit.workLinks(text,true).find(t=>t.start>=from)
+    if(t)return {id:'dsh-attachment',start:Math.max(from,t.trailerStart??t.start),end:t.end,
+      data:{location:t.location,name:t.name,trailer:t.trailerStart!==undefined}}
+  }}
+  // DSH passes the stored Markdown to MessageIconActions, not the visible body.
+  function bindBodyCopy(bubble,sessionId){
+    const actions=bubble.parentElement.nextElementSibling
+    if(!actions?.matches('[data-clock="start"]'))return
+    async function copy(e){
+      const button=e.target.closest?.('button')
+      if(!button||button!==actions.querySelector('button'))return
+      e.preventDefault()
+      e.stopPropagation()
+      const text=bubble.hidden?'':bubble.innerText
+      const input=inputFor(sessionId)
+      if(!text.trim())return input?.notify?.('info','没有可复制的正文')
+      try{
+        await navigator.clipboard.writeText(text)
+      }catch{
+        input?.notify?.('error','复制失败，请选中正文后复制')
+      }
+    }
+    actions.addEventListener('click',copy,true)
+    return ()=>actions.removeEventListener('click',copy,true)
+  }
+  // One sibling in the native user stack. Metadata can resolve out of order.
+  const rails=new WeakMap()
+  function mountFile(bubble,offset,file,open,sessionId){
+    let rail=rails.get(bubble)
+    if(!rail){
+      const root=document.createElement('div')
+      bubble.before(root)
+      rail={root,entries:new Map(),hidden:bubble.hidden,unbindCopy:bindBodyCopy(bubble,sessionId)}
+      rails.set(bubble,rail)
+    }
+    function paint(){
+      rail.release?.()
+      if(!rail.entries.size){
+        rail.unbindCopy?.()
+        rail.root.remove()
+        bubble.hidden=rail.hidden
+        rails.delete(bubble)
+        return
+      }
+      const files=new Map()
+      for(const [,f] of [...rail.entries].sort(([a],[b])=>a-b))files.set(f.location,f)
+      rail.release=sentSurface(rail.root,[...files.values()],open)
+      bubble.hidden=rail.hidden||!bubble.textContent.trim()
+    }
+    rail.entries.set(offset,file)
+    paint()
+    return ()=>{rail.entries.delete(offset);paint()}
+  }
+  function WorkFile({sessionId,node,raw,interactive}){
+    const root=useRef(null)
+    const {name,location,trailer}=node.data
+    const workspace=owner(sessionId)?.workspaceId
+    useLayoutEffect(()=>{
+      const el=root.current
+      const bubble=el.closest('[data-message-bubble]')
+      el.textContent=name||raw
+      if(!workspace||!interactive||!bubble)return
+      let active=true,release
+      const open=link=>{
+        if(workspace===current()&&owner(sessionId)?.workspaceId===workspace)preview(link,sessionId)
+      }
+      const show=doc=>{
+        if(!active||!doc||doc.location!==location||(name&&name!==doc.name))return
+        const md=kit.attachment(doc.name,location)
+        el.replaceChildren()
+        if(!trailer){
+          const link=document.createElement('span')
+          link.role='link'
+          link.tabIndex=0
+          link.dataset.dcRef='attach'
+          link.textContent=link.title=doc.name
+          Object.assign(link.style,sentLinkStyle())
+          link.onclick=e=>{if(!e.shiftKey&&document.getSelection()?.isCollapsed)open(md)}
+          link.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();open(md)}}
+          el.append(link)
+        }
+        release=mountFile(bubble,node.start,{name:doc.name,size:doc.size,location,md},open,sessionId)
+      }
+      const item=catalog.get(name?kit.attachment(name,location):raw)
+      if(item?.workspace===workspace)show(item)
+      else listSaved(workspace).then(rows=>show(rows?.find(r=>r.location===location))).catch(()=>{})
+      return ()=>{active=false;release?.()}
+    },[workspace,sessionId,node.start,name,location,trailer,raw,interactive])
+    return h('span',{ref:root})
+  }
   function start(){
+    ctx.inject?.(['uiConversation'],scope=>{
+      const registry=(scope.get?.('uiConversation')??scope.uiConversation)?.userText
+      if(!registry)return
+      scope.effect(()=>registry.register(rule))
+      scope.slots.inject(slot,()=>scope.slots.register({name:slot,key:rule.id,priority:100},WorkFile))
+    })
     const list=sessions()?.list
     const prune=list?.subscribe?.(()=>{
       const snapshot=list.getSnapshot()

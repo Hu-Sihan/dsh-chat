@@ -22,7 +22,8 @@ export function branchGraph(entries,display=[]){
     if(e.type==='plugin:dsh-chat/path'&&e.ignorable===true&&d?.v===1)select(d.tip)
     if(e.surfaceOp!=='append')continue
     if(e.type==='user/message'&&d.source?.kind==='user')add('u:'+d.id,'user',d.id)
-    if(e.type==='assistant/message')add('a:'+d.turn+':'+d.step,'assistant',d.message.id)
+    if(e.type==='assistant/message'&&!d.message.content?.some(b=>b.type==='tool-call'))
+      add('a:'+d.turn+':1','assistant',d.message.id)
   }
   // Live chunks have no committed message id yet.
   for(const m of display)if(!nodes.has(m.id)&&m.status==='streaming')add(m.id,m.role)

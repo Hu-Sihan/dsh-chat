@@ -11,7 +11,7 @@ import {nativeShell,runNative,geometry,publishTurns,railProbe} from "./browser-f
 const bundle=readFileSync(process.env.DSH_CHAT_CLIENT || new URL('../src/client.js',import.meta.url),'utf8')
 const chatSwitch=page=>page.getByRole('radio',{name:'Chat',exact:true})
 
-function desktop({fallback,blank,hero}) {
+function desktop({fallback,blank,hero,testModels}) {
   if(fallback) Object.defineProperty(Element.prototype,'moveBefore',{value:undefined})
   const React=window.__fixtureReact.react
   const h=React.createElement
@@ -42,7 +42,7 @@ function desktop({fallback,blank,hero}) {
     async catalog(){
       data.catalogs++
       const current={provider:'deepseek',model:'local',reasoningEffort:'high'}
-      return {ok:true,value:{current,models:[{...current,name:'本地测试模型',efforts:[{id:'high',name:'高'}]}]}}
+      return {ok:true,value:{current,models:testModels??[{...current,name:'本地测试模型',efforts:[{id:'high',name:'高'}]}]}}
     },
     async *reply(request,signal){
       data.requests.push(request)
@@ -129,13 +129,17 @@ function desktop({fallback,blank,hero}) {
     data.conversation={input:{for:()=>input},async sendSession(session,text){return text}}
     ctx.get=name=>name==='conversation'?data.conversation:name==='inputTriggers'?ctx.inputTriggers:base(name)
     sessions.binding=()=>({ctx:{}})
-    ctx.inputTriggers.sessionOf=()=>({lexicon:{getSnapshot:()=>new Map([['/',['explain']]])}})
+    ctx.inputTriggers.sessionOf=()=>({openReference:(_,o)=>{data.opened=o;return true},lexicon:{getSnapshot:()=>new Map([['/',['explain']]])}})
     byId.b1.cwd='F:/project'
     window.__DSH_HOST_PATHS__={pathFor:f=>'F:/project/'+f.name}
   }
   window.installSettings?.(ctx,data)
   window.installWork?.(ctx,data,sessions,workspace)
+  data.rules=[]
+  ctx.uiConversation={userText:{register(rule){data.rules.push(rule);return ()=>data.rules.splice(data.rules.indexOf(rule),1)}}}
+  data.bindingSession=sessions.binding?.('b1')?.session
   window.plugin.apply(ctx)
+  data.workSlot=slots['conversation.user.text.node']
   data.frame=slots['conversation.hero.frame'].View
   data.Leading=slots['sidebar.session.row.leading']?.View
   function nativeNew(item) {
@@ -193,7 +197,7 @@ function desktop({fallback,blank,hero}) {
   data.dispose=()=>{view.unmount();for(const fn of disposers.reverse()) fn?.()}
 }
 
-async function setup(t,fallback=false,blank=false,hero=false,workMenu=false){
+async function setup(t,fallback=false,blank=false,hero=false,workMenu=false,testModels){
   // The existing DSH fixture exposes its packaged React. Use a separate
   // secure, fully intercepted origin so srcdoc can use IndexedDB.
   const fixture=await launch({plugin:null})
@@ -237,7 +241,7 @@ async function setup(t,fallback=false,blank=false,hero=false,workMenu=false){
     await installMenu(page)
     await page.addScriptTag({content:'window.installWork='+workHost.toString()})
   }
-  await page.evaluate(desktop,{fallback,blank,hero})
+  await page.evaluate(desktop,{fallback,blank,hero,testModels})
   const iframe=page.locator('iframe[data-dsh-chat-demo]')
   const frame=page.frameLocator('iframe[data-dsh-chat-demo]')
   const editor=frame.locator('textarea[placeholder]')
@@ -795,7 +799,7 @@ test('P16 | temporary @, no pre-send copy, persistent re-selection, Work provide
    const {insert}=host.provider.onPick({session,candidate})
    return [candidate.section,insert.clipboardText,await host.provider.codec.serialize(insert.ref)]
  })
- assert.deepEqual(work,['附件','[预算 1.txt](attach://'+doc.location+' "预算 1.txt")','@".dsh/attachments/v1/'+doc.location+'"'])
+ assert.deepEqual(work,['附件','[预算 1.txt](attach://'+doc.location+' "预算 1.txt")','[预算 1.txt](attach://'+doc.location+' "预算 1.txt")'])
 })
 
 test('P16 | Work real File capture, third-party chips and skill round trip, archive only on accepted send',async t=>{
@@ -1316,6 +1320,12 @@ test('P27 | native footer, edit, switch, topology, branch cut, continuation and 
   await page.getByText('第二答',{exact:true}).waitFor({state:'detached'})
   await send('另一条路线',4,'新回答')
   await tree.click()
+  const branches=await page.locator('[data-dc-node]').evaluateAll(nodes=>Object.fromEntries(nodes.map(n=>{
+    const r=n.getBoundingClientRect()
+    return [n.dataset.dcNode,{x:r.x+r.width/2,y:r.y}]
+  })))
+  const [parent,left,right]=['a:2:1','a:3:1','a:4:1'].map(id=>branches[id])
+  assert.ok(left.x<parent.x&&right.x>parent.x&&left.y===right.y&&parent.y<left.y)
   await page.locator('[data-dc-node="a:3:1"]').click()
   await page.getByText('第二答',{exact:true}).first().waitFor()
   await page.evaluate(()=>host.update({projectionValues:{agentPreset:'standard'}}))
@@ -1376,6 +1386,7 @@ test('P29 | Work scrollport spans the column; inspectors retain native fade, inp
  await scroll.evaluate(el=>el.scrollTop=0)
  await app.page.locator('[data-dc-edit]').click({trial:true})
  await app.frame.locator('[data-chat-model] button').first().click()
+ await app.frame.getByRole('button',{name:'选择模型',exact:true}).click()
  await app.frame.getByRole('option').first().click({trial:true})
  await app.page.keyboard.press('Escape')
  const initial=await app.frame.locator('[data-dc-input]').boundingBox()
@@ -1460,7 +1471,7 @@ test('P31 | Chat 设置: native section, import, readonly builtins, save, reset 
   await page.evaluate(()=>host.showSettings())
   const panel=page.locator('[data-dc-settings]')
   await panel.waitFor()
-  assert.equal(await panel.locator('[data-skill]').count(),2)
+  assert.equal(await panel.locator('[data-skill]').count(),13)
   assert.equal(await panel.locator('[data-skill] button').count(),0)
   const click=name=>panel.getByRole('button',{name,exact:true}).click()
   await click('＋ 添加 Skill')
@@ -1568,4 +1579,629 @@ test('P35 | file drop mask spans Chat hero and frame, exits cleanly and never ca
  await editor.waitFor({state:'hidden'})
  await drag(body,'dragenter')
  assert.equal(await mask.count(),0)
+})
+
+test('P37 | only committed results become cards; markdown and inert HTML survive replay',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ await runNative(app,false,'生成两份文件')
+ const loc='b'.repeat(64)+'/content.pdf'
+ await page.evaluate(loc=>{
+   const file={name:'安排.pdf',location:loc}
+   const second={name:'记录.docx',location:'c'.repeat(64)+'/content.docx'}
+   const results=[file,second]
+   const fake='[未确认](attach://'+'d'.repeat(64)+'/content.md)'
+   const text='### 本周进展\n\n[另见附件](attach://'+loc+') · '+fake+'\n\n<mark>测试强调</mark>\n\n<table><tr><td onclick="window.bad=1">静态表格</td></tr></table>\n\n![小图](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=)'
+   const output=f=>({type:'plugin:dsh-chat/output',ignorable:true,data:{turn:1,step:1,v:1,...f}})
+   host.publish([host.question,{type:'step/start',data:{turn:1,step:1}},
+     ...results.map(output),output(file),output({name:'伪造',location:'../fake.pdf'}),
+     {type:'assistant/message',data:{turn:1,step:1,message:{id:'r1',content:[{type:'text',text},{type:'text',text:'\n\n'+results.map(f=>'['+f.name+'](attach://'+f.location+')').join('\n\n')}]}}}])
+   host.update({running:false})
+ },loc)
+ const cards=page.locator('[data-dc-output]')
+ await cards.first().waitFor({timeout:7000})
+ assert.equal(await cards.count(),2)
+ assert.equal(await page.locator('[data-dc-result]').count(),2)
+ assert.equal(await page.locator('mark').first().textContent(),'测试强调')
+ assert.equal(await page.locator('td').first().textContent(),'静态表格')
+ assert.equal(await page.locator('td[onclick]').count(),0)
+ assert.equal(await page.locator('img[alt=小图]').count(),1)
+ await cards.first().getByRole('button',{name:/打开/}).click()
+ assert.equal(await page.evaluate(()=>host.opened?.ref),'@".dsh/attachments/v1/'+loc+'"')
+ if(process.env.DSH_SHOTS)await page.locator('section[aria-label="本轮生成的文件"]').screenshot({path:process.env.DSH_SHOTS+'/results.png'})
+ await page.evaluate(()=>host.update({projectionValues:{agentPreset:'standard'}}))
+ await cards.first().waitFor({state:'detached'})
+ await page.evaluate(()=>host.update({projectionValues:{agentPreset:'dsh-chat'}}))
+ await cards.first().waitFor()
+ assert.equal(await cards.count(),2)
+})
+
+test('P38 | chart previews load only for committed output and tool labels stay visible',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ await runNative(app,false,'汇总并画图')
+ await page.evaluate(()=>{
+   const location='b'.repeat(64)+'/content.png',name='趋势.png'
+   host.doc={location,name,data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='}
+   const meta={v:1,turn:1,step:1}
+   host.publish([host.question,{type:'step/start',data:meta},
+     {type:'plugin:dsh-chat/tool',ignorable:true,data:{...meta,index:0,tool:'analyze_table',operation:'analyze_table',status:'done'}},
+     {type:'plugin:dsh-chat/output',ignorable:true,data:{...meta,name,location}},
+     {type:'assistant/message',data:{turn:1,step:1,message:{id:'r1',content:[{type:'text',text:'已完成'}]}}}])
+   host.update({running:false})
+ })
+ await page.locator('[data-dc-chart] img[alt="趋势.png"]').waitFor({timeout:6000})
+ assert.equal(await page.locator('[data-dc-output=png]').count(),1)
+ assert.match(await page.locator('[data-dc-tool=analyze_table]').innerText(),/统计分析/)
+})
+
+test('P40 | legacy order survives settlement and original trajectory and stats stay untouched',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ await runNative(app,false,'填写登记表')
+ const base={v:1,turn:1,step:1}
+ const tool=(index,at,tool,status,operation='')=>({type:'plugin:dsh-chat/tool',ignorable:true,data:{...base,index,at,tool,status,operation,ms:20}})
+ const steps=[{type:'step/start',data:base},
+   {type:'plugin:dsh-chat/skill',ignorable:true,data:{...base,index:0,name:'chat-office'}},
+   tool(0,1,'read_attachment','running'),tool(0,1,'read_attachment','done'),
+   tool(1,2,'process_attachment','failed','edit_office'),tool(2,3,'process_attachment','done','edit_office'),
+   tool(3,4,'read_attachment','skipped')]
+ const content=['第一段','第二段','第三段','第四段','最后一段'].map(text=>({type:'reasoning',text}))
+ content.push({type:'text',text:'已经完成填写'})
+ await page.evaluate(({steps,content})=>{
+   const live=content.slice(0,3).map((block,index)=>({type:'assistant/live-chunk',data:{turn:1,step:1,attemptId:'x',chunk:{type:'block-end',index,block}}}))
+   host.publish([host.question,...steps.slice(0,2),live[0],...steps.slice(2,4),live[1],steps[4],live[2]])
+ },{steps,content})
+ const flow=page.locator('[data-dc-flow]')
+ await flow.getByText('第三段',{exact:false}).last().waitFor({timeout:4000})
+ function ordered(text,items){
+   let pos=-1
+   for(const term of items){
+     const next=text.indexOf(term,pos+1)
+     assert.ok(next>pos,'missing/out of order: '+term)
+     pos=next
+   }
+ }
+ const head=['chat-office','第一段','读取附件','第二段','编辑文档','失败','第三段']
+ const visible=()=>flow.evaluate(el=>el.shadowRoot.textContent)
+ await page.waitForFunction(()=>document.querySelector('[data-dc-flow]').shadowRoot.textContent.includes('第三段'))
+ ordered(await visible(),head)
+ await page.evaluate(({steps,content})=>{
+   host.publish([host.question,...steps,{type:'assistant/message',data:{turn:1,step:1,message:{id:'r1',content}}}])
+   host.update({running:false})
+ },{steps,content})
+ await page.locator('[data-dc-tool][data-state=skipped]').waitFor({timeout:4000})
+ ordered(await visible(),[...head,'编辑文档','已完成','第四段','已跳过','最后一段','已经完成填写'])
+ for(const [name,view] of [['轨迹','trajectory'],['统计','stats']]){
+   await page.getByRole('button',{name,exact:true}).click()
+   await page.locator('[data-dc-resident='+view+']').waitFor({timeout:4000})
+   assert.equal(await page.locator('[data-dc-activity]').count(),0)
+   assert.equal(await page.locator('[data-inspect]').innerText(),name)
+ }
+})
+
+test('P39 | interactive widget updates, resets and keeps scripts inert',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ await runNative(app,false,'内联小组件')
+ const fence=code=>'\x60\x60\x60html-widget\n'+code+'\n\x60\x60\x60'
+ const safe=fence('<h3>尺寸</h3><label>宽<input name="x" type="range" min="1" max="20" value="6" oninput="alert(1)"></label><label>高<input type="range" name="y" min="1" max="20" value="4"></label><output data-calc="x*y"></output><button type="reset">重置</button>')
+ const unsafe=fence('<input name="a" type="number"><script>alert(1)</script><img src="https://example.invalid/x">')
+ let requests=0
+ page.on('request',r=>{if(r.url().includes('example.invalid'))requests++})
+ await page.evaluate(text=>host.settle(text),safe+'\n\n'+unsafe)
+ const widget=page.locator('[data-dc-widget]')
+ await widget.waitFor({timeout:5000})
+ const result=widget.locator('output')
+ assert.equal(await result.innerText(),'24')
+ const slider=widget.getByRole('slider').first()
+ assert.equal(await slider.getAttribute('oninput'),null)
+ await slider.press('ArrowRight')
+ assert.equal(await result.innerText(),'28')
+ await widget.getByText('重置').click()
+ assert.equal(await result.innerText(),'24')
+ assert.equal(requests,0)
+ assert.equal(await page.locator('[data-dc-widget] script').count(),0)
+})
+
+test('P40 | native skill context and failed tool return are inline; Work owns inspectors',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ await runNative(app,false,'编辑表格')
+ const reason='edit_office 未保存：P9 包含图形，属于只读段落。'
+ await page.evaluate(reason=>{
+   const meta={turn:1,step:1},callId='office'
+   const message={id:'r1',content:[{type:'text',text:'开始编辑'},{type:'tool-call',id:callId,name:'process_attachment',arguments:'{}'}]}
+   host.publish([{type:'step/start',data:meta},host.question,
+    {type:'user/message',data:{source:{kind:'skill-invocation',name:'chat-office'},content:[{type:'text',text:'not for display'}]}},
+    {type:'assistant/message',data:{...meta,message}},
+    {type:'tool/call',data:{...meta,callId,name:'process_attachment',arguments:'{}'}},
+    {type:'tool/result',data:{...meta,meta:{name:'表格.docx',operation:'edit_office'},message:{toolCallId:callId,isError:true},error:{name:'ChatToolError',reason}}},
+    {type:'step/start',data:{turn:1,step:2}},
+    {type:'assistant/message',data:{turn:1,step:2,message:{id:'r2',content:[{type:'text',text:'请更正坐标'}]}}}])
+   host.update({running:false})
+ },reason)
+ await page.locator('[data-dc-skill=chat-office]').waitFor({timeout:5000})
+ await page.getByText('查看工具返回',{exact:true}).click({timeout:5000})
+ assert.equal(await page.getByText(reason,{exact:true}).isVisible(),true)
+ const body=await page.locator('[data-dc-flow]').evaluate(el=>el.shadowRoot.textContent)
+ assert.match(body,/chat-office[\s\S]*开始编辑[\s\S]*编辑文档[\s\S]*只读段落[\s\S]*请更正坐标/)
+ assert.doesNotMatch(body,/not for display/)
+})
+
+test('P42 | four edited roots occupy separate columns, including an unanswered root',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ await runNative(app,false,'问题')
+ await page.evaluate(()=>{
+   const events=[]
+   for(let turn=1;turn<=4;turn++){
+     if(turn>1)events.push({type:'plugin:dsh-chat/path',ignorable:true,data:{v:1,tip:null}})
+     events.push({type:'turn/start',data:{turn}},{type:'user/message',data:{id:'q'+turn,source:{kind:'user'},content:[{type:'text',text:'同一问题'}]}})
+     if(turn>1)events.push({type:'assistant/message',data:{turn,step:1,message:{id:'r'+turn,content:[{type:'text',text:'回答 '+turn}]}}})
+   }
+   host.publish(events);host.update({running:false})
+ })
+ await page.getByRole('button',{name:'分支',exact:true}).click()
+ const tree=page.locator('[data-dc-tree]')
+ await tree.waitFor()
+ for(const width of [1280,650]){
+   await page.setViewportSize({width,height:780})
+   const boxes=await tree.locator('[data-dc-node]').evaluateAll(nodes=>Object.fromEntries(nodes.map(n=>{
+     const r=n.getBoundingClientRect()
+     return [n.dataset.dcNode,{x:r.x,y:r.y}]
+   })))
+   const roots=[1,2,3,4].map(n=>boxes['u:q'+n])
+   assert.equal(new Set(roots.map(r=>r.x)).size,4)
+   assert.equal(new Set(roots.map(r=>r.y)).size,1)
+   for(const turn of [2,3,4])assert.equal(boxes['a:'+turn+':1'].x,roots[turn-1].x)
+   assert.equal(await tree.locator('[data-on-path=yes]').count(),2)
+ }
+})
+
+test('P44 | native transcript uses real KaTeX faces, display delimiters and TeX rows',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ await runNative(app,false,'数学')
+ const sample=[
+   '行内 $e^{i\\pi}+1=0$ 和 \\(\\frac{a}{b}\\)。',
+   '$$\\sum_{i=1}^n i$$',
+   '\\[A=\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}\\]。',
+   '下面推导：\n\\begin{align}\nf(x)&=x^2\\\\\nf\\prime(x)&=2x\n\\end{align}\n因此成立。',
+   '$$\\begin{aligned}\na&=b\\\\\nc&=d\n\\end{aligned}$$',
+   '```math\n\\lim_{x\\to0} x\n```',
+   '价格 $5，原价 $10。`$x$`',
+   '```js\nconst x = "$y$"\n```',
+   '$$'+Array(90).fill('a_i').join('+')+'$$'
+ ].join('\n\n')
+ await page.evaluate(text=>host.settle(text),sample)
+ const body=page.locator('.ds-assistant-message-main-content').last()
+ await body.locator('annotation').nth(7).waitFor({state:'attached',timeout:5000})
+ await page.evaluate(()=>document.fonts.ready)
+ const info=await body.evaluate(el=>({
+   fonts:[...document.fonts].filter(f=>f.family.includes('DSHChatKaTeX_')&&f.status==='loaded').length,
+   math:el.querySelectorAll('annotation').length,
+   display:el.querySelectorAll('.katex-display').length,
+   visible:el.innerText, overflow:el.scrollWidth-el.clientWidth,
+   long:[...el.querySelectorAll('.katex-display')].some(n=>n.scrollWidth>n.clientWidth+10)
+ }))
+ assert.ok(info.fonts>0)
+ assert.equal(info.math,8)
+ assert.equal(info.display,6)
+ assert.match(info.visible,/价格 \$5，原价 \$10/)
+ assert.match(info.visible,/因此成立/)
+ assert.match(info.visible,/\$x\$/)
+ assert.match(info.visible,/\$y\$/)
+ assert.ok(info.long&&info.overflow<=1)
+ await page.evaluate(()=>host.update({projectionValues:{agentPreset:'standard'},running:false}))
+ await page.waitForFunction(()=>![...document.fonts].some(f=>f.family.includes('DSHChatKaTeX_')),{},{timeout:5000})
+})
+
+test('P44 | streaming math settles correctly and never reuses a stale final formula',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ await runNative(app,false,'公式')
+ const body=page.locator('.ds-assistant-message-main-content').last()
+ const update=text=>page.evaluate(s=>host.publish([host.question,host.chunk('text-delta',0,s)]),text)
+ await update('$$\nx^2')
+ await body.locator('annotation').waitFor({state:'attached',timeout:5000})
+ await update('$$\nx^2+\\frac{1')
+ await update('$$\nx^2+\\frac{1}{2}\n$$')
+ await page.waitForFunction(()=>document.querySelector('[data-dc-flow]').shadowRoot.querySelector('annotation')?.textContent.includes('{2}'),null,{timeout:5000})
+ await page.evaluate(()=>host.settle('$$\nx^2+\\frac{1}{2}+\\unknown{a}\n$$'))
+ await body.locator('.ds-math-source').waitFor({timeout:5000})
+ assert.match(await body.innerText(),/\\unknown/)
+ assert.equal(await body.locator('annotation').count(),0)
+})
+
+test('P45 | Work replays old pool mentions and new Markdown through the same native slot, no file reads',async t=>{
+ const {page}=await setup(t,false,false,'references','native')
+ const expected=await page.evaluate(async()=>{
+   const {react:React}=window.__fixtureReact
+   const id='b'.repeat(64),location=id+'/content.docx'
+   host.doc={id,name:'测试 [样例].docx',location,size:16000}
+   const old='@".dsh/attachments/v1/'+location+'"'
+   const session=host.bindingSession
+   const md='[测试 \\[样例\\].docx](attach://'+location+' "测试 [样例].docx")'
+   const container=document.body.appendChild(document.createElement('div'))
+   container.id='sent-items'
+   window.__fixtureReact['react-dom/client'].createRoot(container).render(
+      [old,md,md.replaceAll('测试','伪造')].map((raw,key)=>React.createElement('div',{key},
+        React.createElement('div',{'data-message-bubble':''},React.createElement(host.workSlot.View,{
+          node:host.rules[0].match(raw,0),raw,interactive:true,sessionId:session.sessionId
+        })))))
+   const [candidate]=await host.provider.candidates(session,{query:'样例'})
+   const {insert}=host.provider.onPick({session,candidate})
+   host.input.update({draft:md,occurrences:[{...insert,offset:0,length:md.length}]})
+   host.input.update({draft:'看看',occurrences:[]})
+   const sent=host.conversation.sendSession(session,'看看',[],'queue',new AbortController().signal,()=>{})
+   host.input.update({phase:'sending'})
+   await sent
+   return {old,md}
+ })
+ const cards=page.locator('#sent-items [data-dc-sent-file]')
+ await cards.nth(1).waitFor()
+ assert.equal(await cards.count(),2)
+ assert.deepEqual(await cards.evaluateAll(nodes=>nodes.map(n=>n.title)),['测试 [样例].docx','测试 [样例].docx'])
+ await cards.first().press('Enter')
+ assert.equal(await page.evaluate(()=>host.opened.ref),expected.old)
+ assert.equal(await page.evaluate(()=>host.question.data.content[0].text),'看看\n\n'+expected.md)
+ assert.equal(await page.evaluate(()=>host.pool.some(p=>p.op!=='list')),false)
+})
+
+test('P46 | Work deduplicates inline references, hides trailers and releases its rail',async t=>{
+ const {page}=await setup(t,false,false,'references','native')
+ const path=await page.evaluate(()=>{
+   const {react:React}=window.__fixtureReact,h=React.createElement
+   const location='a'.repeat(64)+'/content.docx',name='空表.docx'
+   host.doc={id:location.split('/')[0],location,name,size:5024}
+   const md='['+name+'](attach://'+location+' "'+name+'")'
+   const view=document.body.appendChild(document.createElement('div'))
+   view.id='sent-items'
+   view.style.cssText='display:flex;flex-direction:column;align-items:flex-end;gap:8px;position:fixed;top:5px;right:5px;background:white;z-index:99999;max-width:300px'
+   const root=window.__fixtureReact['react-dom/client'].createRoot(view)
+   host.clearFiles=()=>root.render(h('div',{'data-message-bubble':''},'无附件'))
+   const message='参考 '+md+' 和 '+md+'。'+'\n\n'+md
+   const parts=[]
+   let pos=0
+   for(;;){
+     const node=host.rules[0].match(message,pos)
+     if(!node)break
+     parts.push(message.slice(pos,node.start),h(host.workSlot.View,{key:node.start,node,
+       raw:message.slice(node.start,node.end),sessionId:'b1',interactive:true}))
+     pos=node.end
+   }
+   root.render(h('div',{'data-message-bubble':''},...parts))
+   return '@".dsh/attachments/v1/'+location+'"'
+ })
+ const row=page.locator('#sent-items')
+ const card=row.locator('[data-dc-sent-file]')
+ const bubble=row.locator('[data-message-bubble]')
+ const links=bubble.locator('[role=link]')
+ await links.nth(1).waitFor()
+ assert.equal(await card.count(),1)
+ assert.equal(await bubble.textContent(),'参考 空表.docx 和 空表.docx。')
+ const rect=await card.boundingBox(),body=await bubble.boundingBox()
+ assert.equal(body.y-rect.y-rect.height,8)
+ assert.ok(Math.abs(rect.x+rect.width-body.x-body.width)<1)
+ await links.first().click()
+ assert.equal(await page.evaluate(()=>host.opened?.ref),path)
+ await page.evaluate(()=>host.opened=null)
+ await links.last().press('Enter')
+ assert.equal(await page.evaluate(()=>host.opened?.ref),path)
+ await page.evaluate(()=>host.clearFiles())
+ await card.waitFor({state:'detached'})
+ assert.equal(await row.innerText(),'无附件')
+})
+
+test('P46 | Chat keeps one card above the bubble and opens each inline file link',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ await runNative(app,false,'第一问')
+ const location='c'.repeat(64)+'/content.docx'
+ await page.evaluate(location=>{
+   const name='空表.docx'
+   host.doc={id:location.split('/')[0],location,name,size:33000}
+   const md='['+name+'](attach://'+location+' "'+name+'")'
+   const text='检查 '+md+'，再核对 '+md+'。'
+   host.publish([{...host.question,data:{...host.question.data,content:[{type:'text',text}]}},
+    {type:'plugin:dsh-chat/files',ignorable:true,data:{v:1,userId:'u1',locations:[location]}}])
+   host.update({running:false})
+ },location)
+ const row=page.locator('[data-dc-turn-id="u:u1"]')
+ const links=row.locator('[data-dc-ref=attach]'),cards=row.locator('[data-dc-sent-file]')
+ await links.nth(1).waitFor()
+ await cards.first().waitFor()
+ assert.equal(await cards.count(),1)
+ const card=await cards.boundingBox()
+ const bubble=await links.first().locator('..').boundingBox()
+ assert.ok(card.y+card.height<=bubble.y&&Math.abs(card.x+card.width-bubble.x-bubble.width)<1)
+ for(const ref of [links.first(),links.last(),cards]){
+   await page.evaluate(()=>host.opened=null)
+   await ref.click()
+   assert.equal(await page.evaluate(()=>host.opened?.ref),'@".dsh/attachments/v1/'+location+'"')
+ }
+})
+
+test('P47 | Work Copy writes only the bubble; sibling actions, empty messages and reused rows stay independent',async t=>{
+ const {page}=await setup(t,false,false,'references','native')
+ await page.evaluate(()=>{
+   const React=window.__fixtureReact.react,h=React.createElement
+   const id='a'.repeat(64),location=id+'/content.docx',name='空表.docx'
+   host.doc={id,location,name,size:3000}
+   const md='['+name+'](attach://'+location+' "'+name+'")'
+   host.writes=[]
+   host.input.notify=(level,text)=>host.notice=[level,text]
+   Object.defineProperty(navigator,'clipboard',{value:{async writeText(text){
+     if(host.deny)throw Error('denied')
+     host.writes.push(text)
+   }}})
+   const div=document.body.appendChild(document.createElement('div'))
+   div.style.cssText='position:fixed;top:8px;left:8px;background:white;z-index:99999'
+   div.id='work-copy'
+   const root=window.__fixtureReact['react-dom/client'].createRoot(div)
+   host.paintCopy=message=>{
+     let pos=0
+     const parts=[]
+     for(let node;(node=host.rules[0].match(message,pos));pos=node.end){
+       parts.push(message.slice(pos,node.start),h(host.workSlot.View,{key:node.start,node,
+         raw:message.slice(node.start,node.end),sessionId:'b1',interactive:true}))
+     }
+     parts.push(message.slice(pos))
+     root.render(h('div',null,h('div',null,h('div',{'data-message-bubble':'',style:{whiteSpace:'pre-wrap'}},...parts)),
+       h('div',{'data-clock':'start'},
+         h('button',{onClick:()=>host.writes.push('native:'+message)},h('span',null,'复制')),
+         h('button',{onClick:()=>host.other=true},'分支'))))
+   }
+   host.md=md
+   host.paintCopy('第一行\n\n参考 '+md+'。'+'\n\n'+md)
+ })
+ const row=page.locator('#work-copy')
+ await row.locator('[data-dc-sent-file]').waitFor()
+ const copy=row.getByRole('button',{name:'复制'})
+ await copy.locator('span').click()
+ assert.equal(await page.evaluate(()=>host.notice),undefined)
+ await row.getByText('分支').click()
+ assert.deepEqual(await page.evaluate(()=>[host.writes,host.other]),[['第一行\n\n参考 空表.docx。'],true])
+ await page.evaluate(()=>host.deny=true)
+ await copy.press('Enter')
+ assert.equal(await page.evaluate(()=>host.notice[0]),'error')
+ await page.evaluate(()=>{host.deny=false;host.paintCopy(host.md)})
+ await row.locator('[data-message-bubble]').waitFor({state:'hidden'})
+ await copy.click()
+ assert.equal(await page.evaluate(()=>host.writes.length),1)
+ await page.evaluate(()=>host.paintCopy('无附件'))
+ await row.locator('[data-dc-sent-file]').waitFor({state:'detached'})
+ await copy.click()
+ assert.deepEqual(await page.evaluate(()=>host.writes),['第一行\n\n参考 空表.docx。','native:无附件'])
+})
+
+test('P48 | branch canvas fills the tab, pans, zooms, selects and restores the draft',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page,editor}=app
+ await runNative(app,false,'起始问题')
+ await page.evaluate(()=>{
+   const events=[host.question]
+   for(let n=1;n<=6;n++){
+     if(n>1)events.push({type:'plugin:dsh-chat/path',ignorable:true,data:{v:1,tip:'u:u1'}})
+     events.push({type:'assistant/message',data:{turn:n,step:1,message:{id:'r'+n,content:[{type:'text',text:'答案 '+n}]}}})
+   }
+   host.publish(events);host.update({running:false})
+ })
+ await editor.fill('未发送草稿')
+ const tab=page.getByRole('button',{name:'分支',exact:true})
+ await tab.click()
+ const tree=page.locator('[data-dc-tree]')
+ const scene=tree.locator('[data-dc-scene]')
+ await scene.waitFor()
+ const frame=await tree.boundingBox()
+ assert.deepEqual(frame,await page.locator('[data-conversation-scroll]').boundingBox())
+ assert.equal(await page.locator('[data-composer-seat]').isVisible(),false)
+ assert.equal(await tree.locator('[data-dc-root]').count(),1)
+ assert.equal(await tree.locator('[data-dc-edge]').count(),7)
+ const active=()=>tree.locator('[data-on-path=yes]').evaluateAll(nodes=>nodes.map(n=>n.dataset.dcNode))
+ const solid=()=>tree.locator('[data-dc-edge]').evaluateAll(nodes=>nodes.filter(n=>getComputedStyle(n).strokeDasharray==='none').map(n=>n.dataset.dcEdge))
+ assert.deepEqual(await active(),['u:u1','a:6:1'])
+ assert.deepEqual(await solid(),await active())
+ const fit=tree.getByRole('button',{name:'显示完整分支树'})
+ await fit.click()
+ const first=tree.locator('[data-dc-node="a:1:1"]')
+ const box=await first.boundingBox()
+ const x=box.x+box.width/2,y=box.y+box.height/2
+ await page.mouse.move(x,y)
+ await page.mouse.down()
+ await page.mouse.move(x+58,y-37,{steps:5})
+ await page.mouse.up()
+ const moved=await first.boundingBox()
+ assert.deepEqual([Math.round(moved.x-box.x),Math.round(moved.y-box.y)],[58,-37])
+ assert.equal(await page.evaluate(()=>host.branchCalls.length),0)
+ await page.mouse.wheel(0,-90)
+ await page.waitForFunction(w=>document.querySelector('[data-dc-node]').getBoundingClientRect().width>w,box.width)
+ const bigger=await first.boundingBox()
+ assert.ok(Math.abs(bigger.x+bigger.width/2-x-58)<1)
+ await tree.getByRole('button',{name:'定位当前节点'}).click()
+ const tip=await tree.locator('[aria-current=step]').boundingBox()
+ assert.ok(Math.abs(tip.x+tip.width/2-frame.x-frame.width/2)<1)
+ await page.setViewportSize({width:670,height:600})
+ await page.waitForTimeout(120)
+ await fit.click()
+ const sceneBox=await scene.boundingBox(),small=await tree.boundingBox()
+ assert.ok(sceneBox.x>=small.x&&sceneBox.x+sceneBox.width<=small.x+small.width+1)
+ await first.click()
+ await page.getByText('答案 1',{exact:true}).first().waitFor()
+ assert.equal(await editor.inputValue(),'未发送草稿')
+ assert.equal(await page.locator('[data-composer-seat]').isVisible(),true)
+ await tab.click()
+ await tree.waitFor()
+ assert.deepEqual(await active(),['u:u1','a:1:1'])
+ assert.deepEqual(await solid(),await active())
+})
+
+test('P49 | Smart Search beside thinking grants only enabled native sends',async t=>{
+ const {page,frame,editor}=await setup(t,false,false,'references','native')
+ await page.getByRole('radio',{name:'Chat',exact:true}).click()
+ await editor.waitFor()
+ await page.waitForFunction(()=>!document.querySelector('[data-dc-motion]'))
+ const search=frame.getByRole('button',{name:'智能搜索',exact:true})
+ assert.equal(await search.getAttribute('aria-pressed'),'false')
+ await search.click()
+ assert.equal(await search.getAttribute('aria-pressed'),'true')
+ await editor.fill('查一下')
+ await editor.press('Enter')
+ await page.waitForFunction(()=>host.native.length===1)
+ const grant=await page.evaluate(()=>host.granted)
+ assert.equal(grant.op,'search')
+ assert.equal(grant.locations,undefined)
+ assert.equal(grant.text,'查一下')
+ await page.evaluate(()=>{
+   host.granted=null
+   const meta={turn:1,step:1},callId='search',name='web_search'
+   host.publish([{type:'step/start',data:meta},host.question,
+     {type:'assistant/message',data:{...meta,message:{id:'r1',content:[{type:'tool-call',id:callId,name,arguments:'{}'}]}}},
+     {type:'tool/call',data:{...meta,callId,name,arguments:'{}'}},
+     {type:'tool/result',data:{...meta,meta:{operation:name},message:{toolCallId:callId,isError:false}}},
+     {type:'step/start',data:{turn:1,step:2}},
+     {type:'assistant/message',data:{turn:1,step:2,message:{id:'r2',content:[{type:'text',text:'第一答'}]}}}])
+   host.update({running:false})
+ })
+ await page.locator('[data-dc-tool=web_search][data-state=done]').getByText('智能搜索').waitFor()
+ await page.getByText('第一答',{exact:true}).first().waitFor()
+ await search.click()
+ await editor.fill('不搜索')
+ await editor.press('Enter')
+ await page.waitForFunction(()=>host.native.length===2)
+ assert.equal(await page.evaluate(()=>host.granted),null)
+})
+
+test('P50 | session toggles, slider and selected model stay in sync',async t=>{
+ const models=[{provider:'deepseek',model:'local',name:'A',efforts:['off','low','high','max'].map(id=>({id,name:id}))},
+   {provider:'local',model:'other',name:'B',efforts:[{id:'off',name:'off'}]}]
+ const {page,frame,editor}=await setup(t,false,false,'references','native',models)
+ // Replay a session switch through the same MessagePort used by the native shell.
+ await page.evaluate(()=>{
+   const send=MessagePort.prototype.postMessage
+   MessagePort.prototype.postMessage=function(m,...args){
+     if(m?.type==='native')host.switchTo=id=>send.call(this,{...m,id})
+     return send.call(this,m,...args)
+   }
+ })
+ await chatSwitch(page).click()
+ await editor.waitFor()
+ await page.waitForFunction(()=>host.switchTo&&!document.querySelector('[data-dc-motion]'))
+ const btn=name=>frame.getByRole('button',{name,exact:true})
+ const think=btn('深度思考'),search=btn('智能搜索'),picker=btn('模型')
+ const slider=frame.getByRole('slider')
+ await search.click()
+ await picker.click()
+ assert.equal(await frame.locator('[data-chat-picker] svg,[data-chat-model] svg').count(),0)
+ await slider.press('Home')
+ assert.equal(await think.getAttribute('aria-pressed'),'false')
+ await slider.press('End')
+ assert.equal(await think.getAttribute('aria-pressed'),'true')
+ await think.click()
+ await page.evaluate(()=>host.switchTo('b2'))
+ await frame.locator('[data-chat-search][aria-pressed=false]').waitFor()
+ assert.equal(await think.getAttribute('aria-pressed'),'true')
+ await picker.click()
+ await btn('选择模型').click()
+ await frame.getByRole('option').nth(1).click()
+ assert.equal(await think.isDisabled(),true)
+ await page.evaluate(()=>host.switchTo('b1'))
+ await frame.locator('[data-chat-search][aria-pressed=true]').waitFor()
+ assert.equal(await think.getAttribute('aria-pressed'),'false')
+ await picker.click()
+ assert.equal(await slider.inputValue(),'0')
+ await think.click()
+ await picker.click()
+ assert.equal(await slider.inputValue(),'4')
+ await page.keyboard.press('Escape')
+ await editor.fill('现在能搜索了吗')
+ await editor.press('Enter')
+ await page.waitForFunction(()=>host.native.length===1)
+ assert.deepEqual(await page.evaluate(()=>[host.selected.model,host.selected.reasoningEffort,host.granted.op]),['local','max','search'])
+})
+
+test('P50 | stale host never presents a file error for a web-only question',async t=>{
+ const {page,frame,editor}=await setup(t,false,false,'references','native')
+ await chatSwitch(page).click()
+ await editor.waitFor()
+ await page.waitForFunction(()=>!document.querySelector('[data-dc-motion]'))
+ await page.evaluate(()=>host.oldSearch=48)
+ await frame.locator('[data-chat-search]').click()
+ await editor.fill('现在能搜索了吗')
+ await editor.press('Enter')
+ await frame.getByText(/智能搜索接口未加载/).waitFor()
+ assert.equal(await editor.inputValue(),'现在能搜索了吗')
+ assert.equal(await page.evaluate(()=>host.native.length),0)
+ await page.evaluate(()=>host.oldSearch=49)
+ await editor.press('Enter')
+ await page.waitForFunction(()=>host.native.length===1)
+ assert.deepEqual(await page.evaluate(()=>[host.granted.op,host.granted.webSearch,host.granted.locations]),['grant',true,[]])
+})
+
+test('P51 | picker panels follow trigger width and do not scroll during entry',async t=>{
+ const models=[{provider:'deepseek',model:'local',name:'DeepSeek V4.1 Flash',efforts:[{id:'off',name:'不思考'},{id:'low',name:'低'},{id:'high',name:'高'},{id:'max',name:'Max'}]},
+ {provider:'deepseek',model:'pro',name:'DeepSeek V4.1 Pro',efforts:[]},{provider:'local',model:'mini',name:'Mini',efforts:[]}]
+ const {page,frame,editor}=await setup(t,false,false,'references','native',models)
+ await page.evaluate(()=>document.body.setAttribute('data-ds-dark-theme',''))
+ await chatSwitch(page).click()
+ await editor.waitFor()
+ await page.waitForFunction(()=>!document.querySelector('[data-dc-motion]'))
+ const trigger=frame.locator('[data-chat-model] button'),popup=frame.locator('[data-chat-picker]')
+ async function measure(button){
+   return button.evaluate(async el=>{
+     el.click()
+     const d=el.ownerDocument,w=d.defaultView
+     const samples=[]
+     const start=w.performance.now()
+     do{
+       await new Promise(resolve=>w.requestAnimationFrame(resolve))
+       const panel=d.querySelector('[data-chat-picker]')
+       if(!panel)continue
+       const r=panel.getBoundingClientRect(),a=d.querySelector('[data-chat-model] button').getBoundingClientRect()
+       const visible=['auto','scroll'].includes(w.getComputedStyle(panel).overflowY)
+       samples.push({width:r.width,height:r.height,button:a.width,flash:visible&&panel.scrollHeight>panel.clientHeight,
+         error:Math.max(Math.abs(r.right-a.right),Math.abs(r.left-a.left))})
+     }while(w.performance.now()-start<300)
+     const last=samples.at(-1)
+     return {button:last.button,width:last.width,height:last.height,flash:samples.some(s=>s.flash),aligned:samples.every(s=>s.error<1)}
+   })
+ }
+ const slider=await measure(trigger)
+ const range=frame.getByRole('slider')
+ await range.press('Home')
+ await page.waitForTimeout(240)
+ const resized=await popup.evaluate(el=>Math.abs(el.getBoundingClientRect().width-el.ownerDocument.querySelector('[data-chat-model] button').getBoundingClientRect().width)<1)
+ await range.press('End')
+ await range.evaluate(el=>el.blur())
+ await page.mouse.move(0,0)
+ await page.waitForTimeout(300)
+ const enabled=await frame.getByRole('button',{name:'深度思考'}).getAttribute('aria-pressed')
+ const list=await measure(frame.getByRole('button',{name:'选择模型'}))
+ await frame.getByRole('option').nth(1).click()
+ assert.match(await trigger.textContent(),/DeepSeek V4.1 Pro/)
+ assert.equal(enabled,'true')
+ assert.ok(slider.aligned&&list.aligned&&resized)
+ assert.ok(!slider.flash&&!list.flash)
+})
+
+test('P51 | long model list remains scrollable and selectable in a narrow window',async t=>{
+ const models=Array.from({length:25},(_,i)=>({provider:'deepseek',model:i?'model-'+i:'local',name:'模型 '+i,efforts:[{id:'high',name:'高'}]}))
+ const {page,frame,editor}=await setup(t,false,false,'references','native',models)
+ await chatSwitch(page).click()
+ await editor.waitFor()
+ await page.waitForFunction(()=>!document.querySelector('[data-dc-motion]'))
+ const trigger=frame.locator('[data-chat-model] button'),popup=frame.locator('[data-chat-picker]')
+ await trigger.click()
+ await frame.getByRole('button',{name:'选择模型'}).click()
+ await page.setViewportSize({width:820,height:615})
+ await page.waitForTimeout(240)
+ const info=await popup.evaluate(p=>{
+   p.scrollTop=p.scrollHeight
+   const r=p.getBoundingClientRect(),a=p.ownerDocument.querySelector('[data-chat-model] button').getBoundingClientRect()
+   return {scroll:p.scrollTop>0,aligned:Math.abs(r.width-a.width)<1,inside:r.left>=0&&r.top>=0&&r.right<=p.ownerDocument.defaultView.innerWidth}
+ })
+ assert.deepEqual(info,{scroll:true,aligned:true,inside:true})
+ await frame.getByRole('option').last().click()
+ assert.match(await trigger.textContent(),/模型 24/)
 })

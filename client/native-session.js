@@ -75,10 +75,13 @@ function nativeChat(ctx,frame,post,refs,drafts,rpc){
       if(!valid()||first!==!!state(id).blank)throw Error('当前会话已变更')
       const selected=await ctx.remote.session.selectModel({sessionId:id,...model})
       if(!selected?.ok)throw Error('无法使用所选模型')
-      if(locations.length){
-        grant=await rpc().pool({op:'grant',sessionId:id,workspace,text,locations})
-        if(typeof grant!=='string'||!grant)throw Error('未能确认本次附件')
-        void decodeFiles(id,workspace,grant).catch(()=>{})
+      const webSearch=m.webSearch===true
+      if(locations.length||webSearch){
+        grant=await rpc().pool(locations.length
+          ? {op:'grant',sessionId:id,workspace,text,locations,webSearch}
+          : {op:'search',sessionId:id,workspace,text})
+        if(typeof grant!=='string'||!grant)throw Error(locations.length?'未能确认本次附件':'智能搜索接口未加载，请从托盘完全退出 DSH NEXT 后重新打开。')
+        if(locations.length)void decodeFiles(id,workspace,grant).catch(()=>{})
       }
       if(!valid()||abort.signal.aborted||first!==!!state(id).blank)throw Error('本次发送已取消')
       if(m.edit){

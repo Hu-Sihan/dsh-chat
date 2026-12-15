@@ -41,8 +41,14 @@ export function chatSettings(ctx,home=process.env.DSH_HOME?.trim()||join(homedir
       if(data.version!==1||!Array.isArray(data.skills)||data.skills.length>64)throw Error('Invalid settings')
       const entries=new Map()
       for(const item of data.skills){
-        if(entries.has(item.id))throw Error('Duplicate skill')
-        entries.set(item.id,skill(item.id,item.text))
+        // A new bundled id must not make an older custom profile unreadable.
+        let id=item.id
+        if(typeof id==='string'&&id.startsWith('chat-')&&lookup(id)){
+          id='user-'+id
+          while(data.skills.some(row=>row.id===id)||entries.has(id))id+='-'
+        }
+        if(entries.has(id))throw Error('Duplicate skill')
+        entries.set(id,skill(id,item.text))
       }
       path=directory(data.path)
       custom=entries

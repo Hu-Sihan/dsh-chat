@@ -175,6 +175,9 @@ export function draftSurface(ink, rail, editor, activate) {
 
 // Shared, content-only draft rail. It owns no picker and no upload capability.
 // Use textContent for untrusted file names and short-lived object URLs for photos.
+export function sentLinkStyle(){
+  return {cursor:'pointer',color:'var(--dsw-alias-brand-text,#456be0)',textDecoration:'underline',textUnderlineOffset:'2px'}
+}
 export function sentSurface(root,files,open){
   const release=renderDraftCards(root,files,null,null,false,open)
   Object.assign(root.style,{padding:'0',justifyContent:'flex-end',flexWrap:'wrap',overflow:'visible'})
@@ -255,6 +258,8 @@ function renderDraftCards(root, files, remove, handoff, en=false, open=null) {
     item.title=file.name
     const badge=make('span','display:grid;place-items:center;flex:none;background:#6588ff1c;color:var(--dc-draft-accent,#4779eb);border-radius:8px;width:28px;height:28px;font:600 10px/1 system-ui',item)
     badge.textContent=(file.name.match(/\.([a-z0-9]{1,5})$/i)?.[1]||'FILE').toUpperCase()
+    badge.style.whiteSpace='nowrap'
+    if(badge.textContent.length>=4)badge.style.fontSize=badge.textContent.length===4?'9px':'8px'
     const meta=make('span','display:block;min-width:0;flex:1',item)
     const label=make('span','display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis',meta)
     label.textContent=file.name

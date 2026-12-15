@@ -157,3 +157,32 @@
   &[data-state="running"] > :last-child { color: var(--dsw-alias-brand-text, #527be8); }
   &[data-state="failed"] > :last-child { color: #de5555; }
 }
+
+.results {
+  display: grid;
+  min-width: 0;
+  background: color-mix(in srgb,currentColor 4%,transparent);
+  border: 1px solid #8885;
+  border-radius: 15px;
+  overflow: hidden;
+  margin: 12px 0;
+}
+.result {
+  min-width: 0;
+  display: grid;
+  align-items: center;
+  grid-template-columns: 44px minmax(0,1fr) auto auto;
+  gap: 12px;
+  padding: 15px;
+  & + & { border-top: 1px solid #8884; }
+  & > span {
+    display: grid; place-items: center; border-radius: 11px;
+    background: #8882; color: #3787eb; height: 46px; font: 700 13px system-ui;
+  }
+  &[data-dc-output="pdf"] > span {color: #f3605a}
+  &[data-dc-output="xlsx"] > span {color: #21ac76}
+  & strong {display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600}
+  & small {display: block; margin-top: 3px; opacity: .68}
+  & > button:first-of-type {color: inherit; border-radius: 12px; border: 1px solid #8885; background: #8881; padding: 6px 11px; cursor: pointer}
+  & > button:first-of-type:hover {background: #8883}
+}

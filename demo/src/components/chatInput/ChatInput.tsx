@@ -2,15 +2,16 @@ import {useReferences} from './useReferences.js'
 import {links,identify,poolEvent} from '../../services/chat/pool.js'
 import clsx from 'clsx'
 import { memo, useLayoutEffect, useRef, useState } from 'react'
-import { IconMicOutline16, IconMicFill16, IconPaperclipOutline16, IconSendOutline16, IconStopFill16, IconThinkOutline14 } from '../base/icons.js'
+import { IconMicOutline16, IconMicFill16, IconPaperclipOutline16, IconSendOutline16, IconStopFill16, IconThinkOutline14, IconGlobeLanguageOutline14 } from '../base/icons.js'
 import { setThinking, useSettings } from '../../services/settings.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { draftKey, sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import { clearSentDraft, EMPTY_DRAFT, getDraft, readDraftFiles, setDraftFiles, setDraftText, useDrafts } from '../../services/chat/drafts.js'
 import { Tooltip } from '../base/Tooltip.js'
+import { ModelPicker } from './ModelPicker.js'
 import { Select } from '../base/Select.js'
 import { useTranslate } from '../../i18n/index.js'
-import { nativeHost, useNative, dispatchNative, canThink, selectModel, useCatalog } from '../../bridge.js'
+import { nativeHost, useNative, dispatchNative, canThink, selectModel, useCatalog, changeControls, nativeModel } from '../../bridge.js'
 import { draftSurface } from './draft-cards.js'
 import { useVoice } from './useVoice.js'
 import styles from './ChatInput.module.css'
@@ -33,6 +34,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   )
   const streaming=native?.running??demoStreaming
   const importingHistory = useChatStore((state) => state.importingHistory)
+  const webSearch = useSettings((state) => state.search)
   const preferThinking = useSettings((state) => state.thinking)
   const en = useSettings((state) => state.locale.startsWith('en'))
   const isMobile = useIsMobile()
@@ -178,11 +180,10 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         linked.add(url)
         if(!locations.includes(file.location))locations.push(file.location)
       }
-      const effort=thinking?current.reasoningEffort:selected?.efforts.find(e=>e.id==='off')?.id
       setReading(true)
       try{
-        await dispatchNative({op:'send',id:native.id,workspace,locations,text:lines.filter(Boolean).join('\n\n'),
-          model:{provider:current.provider,model:current.model,...(effort?{reasoningEffort:effort}:{})}})
+        await dispatchNative({op:'send',id:native.id,workspace,locations,webSearch,text:lines.filter(Boolean).join('\n\n'),
+          model:nativeModel()})
         if(getDraft(key)===draft)clearSentDraft(key)
         setFileError('')
       }catch(e){setFileError((e as Error).message||'发送失败，草稿已保留')}
@@ -311,13 +312,23 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
               aria-label={t('thinkingSwitch')}
               aria-pressed={thinking}
               disabled={!available}
-              onClick={() => setThinking(!thinking)}
+              onClick={() => nativeHost ? changeControls({thinking:!thinking}) : setThinking(!thinking)}
             >
               <IconThinkOutline14 />
               <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
             </button>
           </Tooltip>
-          {thinking && current && efforts.length > 0 && (
+          {nativeHost && (
+            <button type="button" data-chat-search=""
+              className={clsx(styles.toggle, webSearch && styles.selected)}
+              aria-label={t('search')} aria-pressed={webSearch} disabled={reading}
+              title={en ? 'Allow web searches via DSH' : '允许模型通过 DSH 查询公开网页'}
+              onClick={() => changeControls({search:!webSearch})}>
+              <IconGlobeLanguageOutline14 />
+              <span className={styles.toggleLabel}>{t('search')}</span>
+            </button>
+          )}
+          {!nativeHost && thinking && current && efforts.length > 0 && (
             <span data-chat-effort="" className={styles.effort}>
               <Select
                 ariaLabel={effortLabel}
@@ -340,7 +351,10 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           )}
         </div>
         <div className={styles.right}>
-          <span data-chat-model="" className={styles.model}>
+          {nativeHost ? (
+            <ModelPicker key={native?.id} current={current} models={models} thinking={thinking}
+              disabled={loading || streaming || reading} en={en}/>
+          ) : <span data-chat-model="" className={styles.model}>
             <Select
               ariaLabel={modelLabel}
               value={current ? modelKey(current) : ''}
@@ -357,7 +371,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
                 }
               }}
             />
-          </span>
+          </span>}
           <Tooltip content={recording ? t('voiceInputStop') : t('voiceInput')}>
             <button type="button" className={styles.inputTool}
               aria-label={recording ? t('voiceInputStop') : t('voiceInput')}

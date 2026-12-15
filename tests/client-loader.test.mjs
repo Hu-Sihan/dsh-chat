@@ -142,3 +142,28 @@ test('P28 | session header reuses DSH view store and releases the observer on un
   await sync(false)
   assert.equal(client.slots.entriesOfSlot(slot).length,0)
 })
+
+test('P45 | native Work user text renderer attaches and unloads',async t=>{
+ const {client,sync}=await bootstrap(t)
+ const slot='conversation.user.text.node'
+ const rules=new Map()
+ client.provide('uiConversation',{userText:{register(rule){
+   rules.set(rule.id,rule)
+   return ()=>rules.delete(rule.id)
+ }}})
+ client.slots.register({name:'root',children:{[slot]:{kind:'keyed',scope:'session',inline:true}}},()=>null)
+ const entries=()=>client.slots.entriesOfSlot(slot).filter(e=>e.options.key==='dsh-attachment')
+ await client.loader.await()
+ assert.equal(entries().length,1)
+ const match=rules.get('dsh-attachment').match
+ const location='a'.repeat(64)+'/content.docx'
+ const md='[原名.docx](attach://'+location+' "原名.docx")'
+ const old='@".dsh/attachments/v1/'+location+'"'
+ assert.equal(match('文件 '+md,0).data.name,'原名.docx')
+ assert.equal(match(old,0).data.location,location)
+ assert.equal(match('@原名.docx',0),undefined)
+ assert.equal(match(md,1),undefined)
+ await sync(false)
+ assert.equal(entries().length,0)
+ assert.equal(rules.size,0)
+})

@@ -15,7 +15,7 @@ async function mountDemoRPC(ctx) {
     return value
   }})}
   const poolCodec={mode:'strict',typeSymbol:'dsh-chat#PoolRequest',create:()=>({parse(value){
-    if(!value||typeof value.workspace!=='string'||!['put','get','list','grant','revoke','wait'].includes(value.op))throw Error('无效的附件请求')
+    if(!value||typeof value.workspace!=='string'||!['put','get','list','grant','search','revoke','wait'].includes(value.op))throw Error('无效的附件请求')
     return value
   }})}
   const service = 'dshChatDemo'
@@ -97,6 +97,7 @@ async function mountDemoRPC(ctx) {
     TEMP:'临时目录不可用，请检查 Chat 设置中的目录。'
   }
   async function pool(q){
+    const searchOnly=q.op==='search'
     const phase=({put:'保存附件',get:'读取附件',list:'列出附件',grant:'授权本轮附件',wait:'等待附件解码',revoke:'撤销附件授权'})[q.op]
     const reload='请从托盘完全退出 DSH NEXT，重新打开后再试。'
     for(let i=0;;i++){
@@ -111,6 +112,17 @@ async function mountDemoRPC(ctx) {
       if(r?.ok)return r.value
       const code=r?.error?.code
       const message=typeof r?.error?.message==='string'?r.error.message:''
+      if(searchOnly){
+        if(denied(code,message))throw Error('智能搜索仅限本机所有者使用。')
+        // Only P49's explicit rejection of the new operation permits a legacy grant.
+        if(q.op==='search'&&/DSH_POOL:(CONTENT|STORAGE)/.test(message)){
+          q={...q,op:'grant',webSearch:true,locations:[]}
+          continue
+        }
+        if(endpointMissing(code,message)||/DSH_POOL:|Invalid file selection/.test(message))
+          throw Error('智能搜索接口未加载。'+reload)
+        throw Error('智能搜索授权失败，请检查当前会话与插件连接。')
+      }
       if(denied(code,message))throw Error('工作区附件仅限本机所有者使用。')
       const reason=/DSH_POOL:([A-Z]+)/.exec(message)?.[1]
       if(poolErrors[reason])throw Error(phase+'失败：'+poolErrors[reason])

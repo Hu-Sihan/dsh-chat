@@ -3,8 +3,8 @@ import { useSettings } from './services/settings.js'
 import { getDraft, setDraftText, setDraftFiles, type DraftFile } from './services/chat/drafts.js'
 import { draftKey, newWorkspaceChat, moveSession, selectSession, renameSession, removeSession, useChatStore } from './services/chat/store.js'
 
-type Choice = {provider:string; model:string; reasoningEffort?:string}
-type Model = Choice & { name:string; images?:boolean; efforts:Array<{id:string;name:string}> }
+export type Choice = {provider:string; model:string; reasoningEffort?:string}
+export type Model = Choice & { name:string; images?:boolean; efforts:Array<{id:string;name:string}> }
 type Catalog = { current:Choice|null; models:Model[]; loading:boolean; error:string }
 type Event = {type:'text'|'reasoning'; text:string}|{type:'finish';reason:'stop'|'max-tokens'}|{type:'error';message:string}
 let catalog:Catalog={current:null,models:[],loading:true,error:''}
@@ -26,18 +26,56 @@ export function dispatchNative(request:Record<string,unknown>){
 }
 export async function editNative(id:string,edit:string,text:string,locations:string[]){
   if(native?.id!==id||!catalog.current)throw Error('当前会话或模型不可用')
-  const {provider,model}=catalog.current
-  const choice=catalog.models.find(m=>m.provider===provider&&m.model===model)
-  const reasoningEffort=thinkingEnabled()?catalog.current.reasoningEffort:choice?.efforts.find(e=>e.id==='off')?.id
-  await dispatchNative({op:'send',id,edit,text,locations,workspace:native.workspace,
-    model:{provider,model,...(reasoningEffort?{reasoningEffort}:{})}})
+  await dispatchNative({op:'send',id,edit,text,locations,webSearch:useSettings.getState().search,workspace:native.workspace,
+    model:nativeModel()})
 }
 export const useCatalog=()=>useSyncExternalStore(subscribe,get)
 const publish=(next:Catalog)=>{
   catalog=next
   listeners.forEach(fn=>fn())
 }
-// 'off' belongs to the thinking toggle, never to the intensity menu.
+// The iframe survives navigation. Never use the previous tab as a default.
+type Controls = {thinking:boolean; search:boolean; choice?:Choice}
+const sessions = new Map<string,Controls>()
+const controlKey = (id:string) => 'dsh-chat:controls:v1:'+id
+let fallback:Choice|null = null
+
+function restoreControls(session:Session,models:Model[]){
+  let saved=sessions.get(session.id)
+  if(!saved){
+    try{ saved=JSON.parse(localStorage.getItem(controlKey(session.id))??'null') }catch{}
+  }
+  const choice=[saved?.choice,session.selection,fallback,models[0]].find(c=>
+    c && models.some(m=>m.provider===c.provider&&m.model===c.model))
+  const model=models.find(m=>m.provider===choice?.provider&&m.model===choice.model)
+  useSettings.setState({
+    thinking:typeof saved?.thinking==='boolean'?saved.thinking:choice?.reasoningEffort!=='off',
+    search:saved?.search===true,
+  })
+  if(!model)return null
+  const effort=model.efforts.find(e=>e.id!=='off'&&e.id===choice?.reasoningEffort)
+  return {provider:model.provider,model:model.model,...(effort?{reasoningEffort:effort.id}:{})}
+}
+
+export function changeControls(patch:Partial<Pick<Controls,'thinking'|'search'>>,choice?:Choice){
+  if(!native)return
+  const {thinking,search}=useSettings.getState()
+  const current=choice??catalog.current
+  const next={thinking,search,...patch,choice:current??undefined}
+  sessions.set(native.id,next)
+  try{localStorage.setItem(controlKey(native.id),JSON.stringify(next))}catch{}
+  useSettings.setState(patch)
+  if(choice)selectModel(choice)
+}
+
+export function nativeModel(){
+  if(!catalog.current)throw Error('请选择模型')
+  const {provider,model,reasoningEffort}=catalog.current
+  const selected=catalog.models.find(m=>m.provider===provider&&m.model===model)
+  const effort=thinkingEnabled()?reasoningEffort:selected?.efforts.find(e=>e.id==='off')?.id
+  return {provider,model,...(effort?{reasoningEffort:effort}:{})}
+}
+
 export const canThink = (model?: Model) =>
   !model?.efforts.length || model.efforts.some(e=>e.id!=='off')
 export const thinkingEnabled = () => useSettings.getState().thinking &&
@@ -107,15 +145,16 @@ export function connect(){
         const switched=m.id!==native?.id
         native=m
         useChatStore.setState({draftWorkspaceId:m.workspace})
-        if(switched&&m.selection)selectModel(m.selection)
-        listeners.forEach(fn=>fn())
+        if(switched)publish({...catalog,current:restoreControls(m,catalog.models)})
+        else listeners.forEach(fn=>fn())
       }else if(m.type==='catalog'){
         clearTimeout(timeout)
         const models:Model[]=m.models??[]
-        const last=native?.selection??catalog.current
+        fallback=m.current??null
+        const last=catalog.current
         const chosen=last&&models.some(x=>x.provider===last.provider&&x.model===last.model)
           ? last : m.current ?? models[0] ?? null
-        const current=chosen?.reasoningEffort==='off' ? {provider:chosen.provider,model:chosen.model} : chosen
+        const current=native?restoreControls(native,models):chosen?.reasoningEffort==='off' ? {provider:chosen.provider,model:chosen.model} : chosen
         publish({models,current,loading:false,error:m.error||(current?'':'请先在 DSH 中配置模型')})
       }else if(m.type==='event'){
         receive.get(m.id)?.(m.event)

@@ -531,7 +531,7 @@ export const sendMessage = (targetSessionId: string | null) => {
     const session: Session = {
       id: createId(),
       workspaceId,
-      title: Array.from((text ? links.project(text).value : files[0].name).replace(/^#chat:(?:explain|translate|off)[ \t]*\r?\n/, '').replace(/\s+/g, ' ')).slice(0, 32).join(''),
+      title: Array.from((text ? links.project(text).value : files[0].name).replace(/^#chat:[a-z][a-z0-9-]*[ \t]*\r?\n/, '').replace(/\s+/g, ' ')).slice(0, 32).join(''),
       createdAt: now,
       updatedAt: now,
       messages: [],

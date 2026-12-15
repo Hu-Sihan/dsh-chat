@@ -1,5 +1,6 @@
 // Run the installed DSH trajectory and statistics definitions on real
 // persisted Session events, without launching a renderer or a provider.
+import {createRequire} from 'node:module'
 import {openSync,readSync,closeSync} from 'node:fs'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
@@ -14,6 +15,7 @@ export function project(events,llm){
   const header=read(16,0),start=header.readUInt32LE(4)+8
   const pkgs=JSON.parse(read(header.readUInt32LE(12),16)).files.node_modules.files['@deepseek-ai'].files
   function source(mod,name){
+   if(name==='@deepseek-ai/dsh-util-values')return createRequire(join(process.env.DSH_TEST_ROOT,'package.json'))(name)
    if(name==='@deepseek-ai/dsh-llm/assistant-stream')return llm
    const file=pkgs[mod].files.src.files.client.files[name.replace(/^\.\//,'')]
    if(!file)throw Error('Missing DSH view dependency '+name)
@@ -25,11 +27,14 @@ export function project(events,llm){
   }
   const ctx={uiConversation:{events:{register(definition){defs.push(definition)}}}}
   source('dsh-client-ui-trajectory','trajectory-assistant-definition.ts').registerTrajectoryAssistantDefinition(ctx)
+  source('dsh-client-ui-trajectory','trajectory-tool-definition.ts').registerTrajectoryToolDefinition(ctx)
+  source('dsh-client-ui-trajectory','trajectory-message-definitions.ts').registerTrajectoryMessageDefinitions(ctx)
   source('dsh-experimental-client-ui-stats','stats-definition.ts').registerStatsDefinitions(ctx)
  }finally{closeSync(fd)}
  const result={}
  for(const def of defs){
-  if(!def.match({type:'step/start',data:{turn:1,step:1}}))continue
+  const key=def.kind==='trajectory-tool-call'?'tools':def.kind==='trajectory-input-message'?'inputs':def.target
+  if(!['tools','inputs'].includes(key)&&!def.match({type:'step/start',data:{turn:1,step:1}}))continue
   const groups=new Map()
   for(const event of events){
    const m=def.match(event)
@@ -37,14 +42,14 @@ export function project(events,llm){
    const match={...m,event,location:{kind:'unresolved'}}
    if(m.role==='start'){
     const c={key:def.kind+m.id,kind:def.kind,id:m.id,start:match,matches:[match]}
-    c.state=def.start(c,match)
+    c.state=def.start(c,match,{previous:()=>undefined})
     groups.set(m.id,c)
    }else{
     const c=groups.get(m.id)
     if(c){c.matches.push(match);c.state=def.update(c,match)}
    }
   }
-  result[def.target]=Array.from(groups.values(),c=>def.buildViewNode(c)?.data)
+  result[key]=Array.from(groups.values(),c=>def.buildViewNode(c)?.data)
  }
  return result
 }

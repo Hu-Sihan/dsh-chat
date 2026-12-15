@@ -5,6 +5,10 @@ import { randomUUID } from 'node:crypto'
 const recoverable = new Set(['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'EMPTY_RESPONSE', 'STREAM_CLOSED'])
 const fail = reason => { throw Error('DSH_CHAT: ' + reason) }
 
+// DSH appends a route notice after the question when the model changes.
+const isContext = m => m.role === 'user' && (m.source?.kind === 'skill-invocation' ||
+  (m.source?.kind === 'model-selection' && m.source.form === 'notice'))
+
 // Only the original append events belong to a turn. Model-only replacements
 // may be logged much later, including after a restart or a fork.
 function* rounds(session) {
@@ -13,9 +17,11 @@ function* rounds(session) {
     if (type === 'turn/start') round = { turn:data.turn }
     if (!round) continue
     if (type === 'user/message' && surfaceOp === 'append') {
+      if (isContext(data)) continue
       if (round.user || round.answer) fail('历史轮次包含额外输入')
       round.user = {seq, message:data}
     } else if (type === 'assistant/message' && surfaceOp === 'append') {
+      if(data.message.content.some(b=>b.type==='tool-call'))continue
       if (!round.user || round.answer || data.turn !== round.turn) fail('历史回复无法匹配问题')
       round.answer = {seq, message:data.message}
     } else if (type === 'assistant/attempt' && data.turn === round.turn) {
@@ -65,4 +71,11 @@ export function prepareHistory(session, turn, step) {
       sourceEventSeqs:answer ? [user.seq, answer.seq] : [user.seq],
     })
   }
+}
+
+// Completed tool steps are native history, never a new attachment grant.
+export function chatDialogue(messages){
+  return messages.filter(m=>!isContext(m)&&
+    !(m.role==='tool'&&m.source?.kind==='tool')&&
+    !(m.role==='assistant'&&m.source?.kind==='model'&&m.content.some(b=>b.type==='tool-call')))
 }

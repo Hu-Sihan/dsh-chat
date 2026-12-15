@@ -63,7 +63,9 @@ export function nativeShell(ctx,host,sessions,workspace){
  host.native=[]
  const pool=ctx.get('remote.dshChatDemo').pool
  ctx.get('remote.dshChatDemo').pool=async q=>{
-   if(q.op==='grant'){host.granted=q;return {ok:true,value:'test-token'}}
+   if(host.oldSearch&&q.op==='search')return {ok:false,error:{message:'DSH_POOL:CONTENT'}}
+   if(host.oldSearch===48&&q.op==='grant'&&!q.locations.length)return {ok:false,error:{message:'DSH_POOL:SELECTION'}}
+   if(q.op==='grant'||q.op==='search'){host.granted=q;return {ok:true,value:'test-token'}}
    if(q.op==='wait')return {ok:true,value:null}
    return pool(q)
  }

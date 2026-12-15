@@ -90,3 +90,27 @@ test('P34 | only generated trailers leave the bubble, not prose, file URLs, past
    assert.deepEqual(k.sentParts(raw),{body:raw,files:[]})
  }
 })
+
+test('P45 | only canonical pool references, never ordinary @ paths, traversal, examples or code',()=>{
+ const path='b'.repeat(64)+'/content.docx'
+ const md=k.attachment('a [1].docx',path),old='@".dsh/attachments/v1/'+path+'"'
+ const tick=String.fromCharCode(96)
+ const text=['@foo',tick+md+tick,tick.repeat(3)+'\n'+old+'\n'+tick.repeat(3),md.replace('content','../content'),md,old].join('\n')
+ assert.deepEqual(k.workLinks(text,true).map(t=>text.slice(t.start,t.end)),[md,old])
+ assert.deepEqual(k.workLinks(text).map(t=>t.raw),[md])
+ assert.equal(k.clipboard(text),text)
+})
+
+test('P46 | auto-attachment paragraphs agree across modes, including CRLF and legacy Work references',()=>{
+ const loc='a'.repeat(64)+'/content.pdf'
+ const md=k.attachment('课程.pdf',loc)
+ const body='说明 '+md+'，见上文。'
+ for(const end of [md,'@".dsh/attachments/v1/'+loc+'"']){
+   const text=body+'\r\n\r\n'+md+'\n\n'+end
+   const [inline,a,b]=k.workLinks(text,true)
+   assert.equal(inline.trailerStart,undefined)
+   assert.equal(a.trailerStart,body.length)
+   assert.equal(b.trailerStart,a.end)
+   assert.equal(k.sentParts(body+'\r\n\r\n'+md).body,body)
+ }
+})
