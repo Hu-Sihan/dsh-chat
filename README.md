@@ -10,7 +10,7 @@ Work 发送附件池文件时，原生历史保留带原名的 attach:// Markdow
 
 ## 通过 npm 安装
 
-在 DSH NEXT 的插件管理中使用包名 `hu-sihan-dsh-chat@1.0.0`。与 GitHub 版二选一，不要同时启用。
+在 DSH NEXT 插件管理中添加 `@husihan/dsh-chat@1.0.0`。如果已安装旧 npm 包 `hu-sihan-dsh-chat` 或 GitHub 版，请先停用原插件，避免重复加载。更换包名不会自动迁移安装来源。
 
 ## 通过 GitHub 安装
 
