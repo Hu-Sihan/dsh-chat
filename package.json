@@ -1,6 +1,6 @@
 {
   "name": "dsh-chat",
-  "version": "0.51.0-alpha.1",
+  "version": "1.0.0",
   "description": "Chat layout, skills and scoped file processing for DSH NEXT",
   "repository": {"type":"git","url":"git+https://github.com/Hu-Sihan/dsh-chat.git"},
   "type": "module",
