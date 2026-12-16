@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 
 const dir = fileURLToPath(new URL('../skills', import.meta.url))
-const manifest = ['chat-code', 'chat-data', 'chat-format', 'chat-math', 'chat-office', 'chat-plan', 'chat-review', 'chat-study', 'chat-summary', 'chat-widget', 'chat-write', 'explain', 'translate']
+const manifest = ['chat-code', 'chat-data', 'chat-format', 'chat-math', 'chat-office', 'chat-plan', 'chat-review', 'chat-study', 'chat-summary', 'chat-widget', 'chat-write', 'chat-zh-audit', 'explain', 'translate']
 if (!lstatSync(dir).isDirectory() || new Set(manifest).size !== manifest.length) throw Error('Invalid skill directory or duplicate ID')
 if (readdirSync(dir).sort().join('/') !== manifest.join('/')) throw Error('Unexpected skill directories')
 const entries = manifest.map(id => {

@@ -1,5 +1,171 @@
 // A read-only projection of DSH's SessionEventWindow, not a second history.
 // Never forward raw events (tool payloads, signatures and credentials included).
+// One native stats contribution per persisted host load. Model calls are
+// already folded by DSH. Never convert candidate lists or prompts to calls.
+function registerChatSkillStats(ctx){
+  const events=ctx.uiConversation?.events
+  if(!events?.register)return
+  events.register({
+    kind:'dsh-chat-skill-load',target:'stats',
+    match(event){
+      if(event.type!=='plugin:dsh-chat/skill'||event.ignorable!==true)return null
+      const d=event.data
+      if(d?.v!==1||!Number.isSafeInteger(d.turn)||d.turn<1||!Number.isSafeInteger(d.step)||d.step<1||
+          typeof d.name!=='string'||!/^[a-z][a-z0-9-]{0,63}$/.test(d.name))return null
+      return {id:'chat-load:'+event.seq,role:'start'}
+    },
+    start:(_,match)=>match.event.data,
+    update:context=>context.state,
+    publication:()=> 'immediate',
+    buildViewNode(context){
+      if(!context.start)return null
+      const {event,location}=context.start
+      const {turn,step,name,chars}=event.data
+      const call={callId:context.id,seq:event.seq,name:'skill',hint:name,
+        args:JSON.stringify({name}),text:'宿主加载 · '+name,inner:true,
+        chars:Number.isSafeInteger(chars)&&chars>=0&&chars<=8192?chars:null,
+        error:false,truncated:false,lines:null,added:null,removed:null,before:null,after:null,
+        ms:null,startedAt:null,endedAt:null}
+      return {key:context.key,kind:context.kind,id:context.id,target:'stats',
+        anchorSeq:event.seq,location,data:{kind:'inner',turn,step,calls:[call]}}
+    }
+  })
+}
+// Project the native snapshots, not the underlying session. Keep DSH's
+// original turn numbers and sequence IDs so tool-result navigation survives.
+function branchInspection(entries){
+  const read=item=>item.event??item
+  const cursor=entries.findLastIndex(item=>{
+    const e=read(item)
+    return e.type==='plugin:dsh-chat/path'&&e.ignorable===true&&e.data?.v===1
+  })
+  if(cursor<0)return null
+  const graph=branchGraph(entries)
+  const path=new Set(graph.missing?[]:graph.path)
+  const turns=new Set(),users=new Set(),seqTurn=new Map()
+  const steps=new Map()
+  let turn,questionTurn
+  for(const [index,item] of entries.entries()){
+    const e=read(item),d=e.data
+    if(e.type==='turn/start'||e.type==='step/start')turn=d.turn
+    const n=d?.turn??turn
+    if(Number.isSafeInteger(n))seqTurn.set(e.seq,n)
+    if((e.type==='step/start'||e.type==='assistant/message')&&Number.isSafeInteger(d.step)&&d.step>0){
+      if(!steps.has(n))steps.set(n,new Set())
+      steps.get(n).add(d.step)
+    }
+    if(e.type==='user/message'&&e.surfaceOp==='append'&&d.source?.kind==='user'){
+      const id='u:'+d.id
+      if(path.has(id)){
+        users.add(e.seq)
+        if(graph.tip===id)questionTurn=n
+        // A selected question retains its input only. Include new, streaming
+        // or failed work before its terminal assistant message exists.
+        if(index>cursor&&Number.isSafeInteger(n)&&!graph.nodes.has('a:'+n+':1'))turns.add(n)
+      }
+    }
+    if(e.type==='turn/end')turn=undefined
+  }
+  for(const id of path)if(id.startsWith('a:'))turns.add(Number(id.split(':')[1]))
+  // Only localize the label, never rewrite a durable DSH id. Tool links,
+  // step details and row state must still refer to the original event.
+  const numbers=new Map([...turns].sort((a,b)=>a-b).map((n,i)=>[n,i+1]))
+  const counts={turns:numbers.size,steps:[...turns].reduce((sum,n)=>sum+(steps.get(n)?.size??0),0)}
+  if(Number.isSafeInteger(questionTurn)&&!turns.has(questionTurn))numbers.set(questionTurn,numbers.size+1)
+  const keep=x=>turns.has(x.turn??x.call?.turn??seqTurn.get(x.seq??x.startSeq))
+  return {
+    label(t){
+      if(typeof t!=='function')return t
+      return (key,params,...rest)=>{
+        if((key==='turn.label'||key==='turn.toggle.aria')&&numbers.has(params?.turn))
+          return t(key,{...params,turn:numbers.get(params.turn)},...rest)
+        if(key==='stats.counts')return t(key,{...params,...counts},...rest)
+        return t(key,params,...rest)
+      }
+    },
+    activity(value){return value==null?value:{...value,...counts}},
+    stats(snapshot){
+      const selected=snapshot.turns.filter(keep)
+      return {...snapshot,turns:selected,stepCount:selected.reduce((n,t)=>n+t.steps.length,0)}
+    },
+    trajectory(snapshot){
+      const eventNodes=snapshot.eventNodes.filter(n=>n.kind==='user'?users.has(n.seq):keep(n))
+      const eventLocations=new Map(),callSchemas=new Map()
+      const collect=node=>{
+        if(snapshot.callSchemas.has(node.callId))callSchemas.set(node.callId,snapshot.callSchemas.get(node.callId))
+        node.subCalls?.forEach(collect)
+      }
+      for(const node of eventNodes){
+        if(snapshot.eventLocations.has(node.seq))eventLocations.set(node.seq,snapshot.eventLocations.get(node.seq))
+        if(node.callId)collect(node)
+      }
+      const runningCalls=snapshot.runningCalls.filter(keep)
+      runningCalls.forEach(collect)
+      return {...snapshot,eventNodes,eventLocations,callSchemas,runningCalls,
+        requests:snapshot.requests.filter(keep),
+        systemPrompts:snapshot.systemPrompts?.filter(keep),
+        partial:snapshot.partial&&keep(snapshot.partial)?snapshot.partial:null}
+    }
+  }
+}
+
+// Slot entries own their injected hooks, locale, image outlets and paging.
+// Keep the original components. Only the Chat frame supplies a window;
+// neither the Work frame nor the shared target store receives filtered data.
+function installBranchInspection(ctx){
+  const slots=ctx.slots
+  if(!slots.entriesOfSlot||!slots.subscribe||!React.createContext)return node=>node
+  const Scope=React.createContext(null)
+  const slot='conversation.view',dock='conversation.composer.dock'
+  function Scoped({id,children}){
+    const source=(ctx.get?.('sessions')??ctx.sessions).binding(id)?.eventSource
+    const revision=useStore(source,s=>s.revision)
+    const filter=React.useMemo(()=>source?branchInspection(source.getSnapshot().entries):null,[source,revision])
+    return h(Scope.Provider,{value:filter},children)
+  }
+  ctx.effect(()=>{
+    const bound=new Map()
+    function refresh(){
+      const entries=new Set(slots.entriesOfSlot(slot).filter(e=>['stats','trajectory'].includes(e.options?.id)))
+      for(const entry of slots.entriesOfSlot(dock))if(entry.options?.id==='activity')entries.add(entry)
+      for(const [entry,undo] of bound)if(!entries.has(entry)){undo();bound.delete(entry)}
+      for(const entry of entries){
+        const id=entry.options?.id
+        if(bound.has(entry))continue
+        const Native=entry.component
+        if(!Object.getOwnPropertyDescriptor(entry,'component')?.writable)continue
+        if(typeof Native!=='function'&&Native?.$$typeof!==Symbol.for('react.memo'))continue
+        const key=id==='stats'?'useStats':'useTrajectory'
+        function Inspection(props){
+          const filter=React.useContext(Scope)
+          if(!filter)return h(Native,props)
+          if(id==='activity')return h(Native,{...props,t:filter.label(props.t),
+            useProjection:(name,...args)=>{
+              const value=props.useProjection(name,...args)
+              return name==='sessionStats'?filter.activity(value):value
+            }})
+          return typeof props[key]==='function'?h(Filtered,{filter,props}):h(Native,props)
+        }
+        function Filtered({filter,props}){
+          const snapshot=props[key](value=>value)
+          const visible=React.useMemo(()=>filter[id](snapshot),[filter,snapshot])
+          const face={...props,t:filter.label(props.t),[key]:select=>select(visible)}
+          if(id==='stats')face.useProjection=(name,...args)=>{
+            const value=props.useProjection(name,...args)
+            return name==='sessionStats'||name==='tokenUsage'?undefined:value
+          }
+          return h(Native,face)
+        }
+        entry.component=Inspection
+        bound.set(entry,()=>{if(entry.component===Inspection)entry.component=Native})
+      }
+    }
+    const stop=slots.subscribe(slot,refresh),stopDock=slots.subscribe(dock,refresh)
+    refresh()
+    return ()=>{stop();stopDock();for(const undo of bound.values())undo();bound.clear()}
+  })
+  return (node,id)=>h(Scoped,{id},node)
+}
 function nativeMessages(){
   let messages=[],revision,steps=new Map()
   function accept({event}){
@@ -9,7 +175,7 @@ function nativeMessages(){
       const name=d.source.name
       if(reply?.role!=='assistant'||typeof name!=='string'||!/^[a-z][a-z0-9-]{0,63}$/.test(name))return
       const calls=reply.calls??=[]
-      if(calls.length<4)calls.push({index:-1-calls.length,skill:true,at:0,time,tool:'skill',name,operation:'',status:'done'})
+      if(calls.length<4)calls.push({index:-1-calls.length,skill:true,origin:'host',at:0,time,tool:'skill',name,operation:'',status:'done'})
       return
     }
     if(type==='tool/call'||type==='tool/result'){
@@ -18,7 +184,13 @@ function nativeMessages(){
       if(type==='tool/call'){
         if(!['skill','read_attachment','process_attachment','create_file','calculate','analyze_table','create_chart','get_time','search_attachment','web_search'].includes(d.name))return
         const calls=step.reply.calls??=[]
-        const row={index:calls.length,at:step.reply.blocks.length,time,tool:d.name,skill:d.name==='skill',name:'',operation:'',status:'running'}
+        const row={index:calls.length,at:step.reply.blocks.length,time,tool:d.name,skill:d.name==='skill',origin:'model',name:'',operation:'',status:'running'}
+        if(row.skill){
+          try{
+            const args=typeof d.arguments==='string'?JSON.parse(d.arguments):d.arguments
+            if(typeof args?.name==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(args.name))row.name=args.name
+          }catch{} // Invalid arguments stay unnamed until the result.
+        }
         if(calls.length>=28)return
         calls.push(row)
         step.pending.set(d.callId,row)
@@ -54,7 +226,7 @@ function nativeMessages(){
         if(!step||typeof d.name!=='string'||!/^[a-z][a-z0-9-]{0,63}$/.test(d.name))return
         const calls=step.reply.calls??=[]
         if(!calls.some(c=>c.skill&&c.name===d.name)&&calls.length<4)
-          calls.push({index:-1-calls.length,skill:true,at:0,time,tool:'skill',name:d.name,operation:'',status:'done'})
+          calls.push({index:-1-calls.length,skill:true,origin:'host',at:0,time,tool:'skill',name:d.name,operation:'',status:'done'})
         return
       }
       if(type==='plugin:dsh-chat/tool'){

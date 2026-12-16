@@ -74,6 +74,7 @@ body[data-ds-dark-theme] [data-dc-surface],html[data-ds-dark-theme] [data-dc-sur
     }
 
 
+    const DEMO_DIAGRAM = /* @demo-diagram */
     const DEMO_DOCUMENT = /* @demo-html */
     // @demo-modules
 
@@ -81,6 +82,8 @@ body[data-ds-dark-theme] [data-dc-surface],html[data-ds-dark-theme] [data-dc-sur
     function apply(ctx) {
       const routes = installDemo(ctx)
       registerChatSettings(ctx,routes)
+      const inspection=installBranchInspection(ctx)
+      ctx.inject?.(['uiConversation'],registerChatSkillStats)
       // The header and body use the same per-session DSH store handle.
       // Subscribe through a session slot; creating a fresh store would miss tab changes.
       const tabs=new Map(),listeners=new Set()
@@ -107,12 +110,12 @@ body[data-ds-dark-theme] [data-dc-surface],html[data-ds-dark-theme] [data-dc-sur
         if(node.props['data-conversation-scroll']!==undefined){
           if(!Array.isArray(inner)||inner.length!==2||inner[1]?.props?.['data-composer-seat']===undefined)return null
           const transcript=view==='chat'
-          return React.cloneElement(node,{'data-dc-resident':view},
+          return inspection(React.cloneElement(node,{'data-dc-resident':view},
             transcript?null:inner[0],
             h('div',{key:'flow:'+id,'data-dc-flow':'',style:{display:transcript?'block':'none',width:'100%',flex:'1 0 auto',minHeight:0}}),
             // Keep Work's ref on the seat: inspector offsets include the editor and the live dock.
             React.cloneElement(inner[1],null,
-              h(routes.Panel,{key:'chat:'+id,id,docked:true,transcript}),inner[1].props.children))
+              h(routes.Panel,{key:'chat:'+id,id,docked:true,transcript}),inner[1].props.children)),id)
         }
         const replaced=resident(inner,id,view)
         return replaced?React.cloneElement(node,null,replaced):null
@@ -136,6 +139,9 @@ body[data-ds-dark-theme] [data-dc-surface],html[data-ds-dark-theme] [data-dc-sur
           return ()=>watch.disconnect()
         },[id])
         const row=useStore(routes.native?(ctx.get?.('sessions')??ctx.sessions)?.list:undefined,s=>s.byId[id])
+        useLayoutEffect(()=>{
+          if(routes.native&&hero&&id&&row?.blank)return routes.restoreMode(id,marker.current)
+        },[hero,id,row?.blank])
         const docked=!!(routes.native&&!hero&&row&&!row.blank&&row.projectionValues?.agentPreset==='dsh-chat')
         const view=useStore(viewSource,views=>views.get(id))??'chat'
         const chat=!!seat&&seat===marker.current&&(!routes.native||hero)

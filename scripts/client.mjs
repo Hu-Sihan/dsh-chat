@@ -22,7 +22,12 @@ if (legacy) {
   mkdirSync(new URL('../temp/',import.meta.url),{recursive:true})
   bundle=assemble('frame','// @chat-modules',['transcript','branches','markdown','view'])
 } else {
-  const html=readFileSync(new URL('../temp/demo-build/app.html',import.meta.url),'utf8')
+  const standalone=readFileSync(new URL('../temp/demo-build/app.html',import.meta.url),'utf8')
+  // The standalone HTML keeps the inert payload; DSH need not parse
+  // or transfer it into its iframe until a message requests a diagram.
+  const diagram=standalone.match(/<script type="text\/plain" id="dc-diagram-runtime">([\s\S]*?)<\/script>/)
+  if(!diagram)throw Error('Missing local diagram payload')
+  const html=standalone.replace(diagram[0],'')
   if (!html.includes('dsh-chat:ready') || !html.includes('Content-Security-Policy')) {
     throw Error('Missing compiled Demo bridge or CSP')
   }
@@ -30,6 +35,7 @@ if (legacy) {
   // shipping plugin contains no legacy sidebar or fallback session path.
   const modules=['chat-settings','demo-rpc','draft-cards','references','work-mentions','attachment-bridge','shared-input','outline','branch-model','native-tree','native-messages','file-drop','native-session','embed']
   const render=names=>assemble('entry','// @demo-modules',names)
+    .replace('/* @demo-diagram */',()=>JSON.stringify(diagram[1]))
     .replace('/* @demo-html */',()=>JSON.stringify(html).replace(/<\/script/gi,'<\\/script'))
   bundle=render(modules)
   const fixture=render(['sidebar',...modules]).replace('const routes = installDemo(ctx)','const routes = installDemo(ctx,installChatSidebar)')

@@ -92,7 +92,7 @@ function registerChatSettings(ctx,routes){
           h('div',{className:'line'},button('取消',()=>{setAdd(false);setText('');setId('');setNote(null)}),
             button('添加',()=>request({op:'add',id:id.trim(),text},'已添加 Skill'),'primary',!id.trim()||!text.trim()))),
         model.skills.map(item=>h('article',{key:item.id,'data-skill':item.id},
-          h('div',{className:'line'},h('b',null,({"chat-data": "数据分析", "chat-math": "数学计算", "chat-widget":"交互组件", "chat-write": "写作与润色", "chat-study": "引导学习", "chat-code": "代码与调试", "chat-plan": "计划与决策", "chat-summary": "摘要与纪要", "chat-office": "文档与表格", "chat-review": "资料核对", "chat-format": "结构化提取", "explain": "讲解", "translate": "翻译"})[item.id]??item.id),h('code',null,'#chat:'+item.id),
+          h('div',{className:'line'},h('b',null,({"chat-data": "数据分析", "chat-math": "数学计算", "chat-widget":"交互组件", "chat-write": "写作与润色", "chat-study": "引导学习", "chat-code": "代码与调试", "chat-plan": "计划与决策", "chat-summary": "摘要与纪要", "chat-office": "文档与表格", "chat-review": "资料核对", "chat-zh-audit": "中文表达审校", "chat-format": "结构化提取", "explain": "讲解", "translate": "翻译"})[item.id]??item.id),h('code',null,'#chat:'+item.id),
             item.builtin?h('small',{className:'end'},'内置 · 只读'):remove===item.id?
               h('div',{className:'line end'},button('取消',()=>setRemove('')),button('确认移除',()=>request({op:'remove',id:item.id},'已移除 Skill'),'red')):
               button('移除',()=>setRemove(item.id),'end')),

@@ -12,7 +12,7 @@ function sharedHero(frame, routes, focus, input, drafts, outline) {
   const controls=document.createElement('div')
   controls.style.display='contents'
   surface.appendChild(controls)
-  let owner, root, geometry, observer
+  let owner, root, geometry, observer, alignMounted
   function attach(anchor,chat) {
     const parent=anchor.closest(chat?'[data-dsh-mode=demo]':'[data-conversation-content]') ?? anchor.parentElement
     observer?.disconnect()
@@ -25,6 +25,19 @@ function sharedHero(frame, routes, focus, input, drafts, outline) {
     const unmountDraft=!chat ? drafts.mount(card) : null
     const detach=input.attach(chat,card)
     const unpaint=outline.attach(surface,card,chat)
+    // Work stays mounted (inert) under the inline layout. Its layout box
+    // remains authoritative even during a compositor transform.
+    const nativeHost=chat?parent.closest('[data-conversation-content]'):null
+    let observedCard
+    function liveCard(){
+      const next=nativeHost?.querySelector('[data-conversation-scroll] [data-composer-card]')
+      if(next!==observedCard){
+        if(observedCard)observer.unobserve(observedCard)
+        if(next)observer.observe(next)
+        observedCard=next
+      }
+      return next
+    }
     let initialViewport
     function align() {
       if (owner!==anchor) return
@@ -45,7 +58,7 @@ function sharedHero(frame, routes, focus, input, drafts, outline) {
         for (const name of ['text-autospace','text-spacing-trim','font-kerning','font-variant-east-asian','font-family','font-size','font-style','font-weight','line-height','letter-spacing',
             'font-stretch','font-feature-settings','font-variant-ligatures','word-spacing','color'])
           spec[name]=inputStyle.getPropertyValue(name)
-        geometry={host,box,label,spec,font:font && {fontWeight:font.fontWeight,fontSize:font.fontSize,lineHeight:font.lineHeight,fontFamily:font.fontFamily}}
+        geometry={host,box,width:card.offsetWidth,label,spec,font:font && {fontWeight:font.fontWeight,fontSize:font.fontSize,lineHeight:font.lineHeight,fontFamily:font.fontFamily}}
         return
       }
       const doc=frame.contentDocument?.documentElement
@@ -53,6 +66,13 @@ function sharedHero(frame, routes, focus, input, drafts, outline) {
       if (!doc || !viewport.width) return
       if (!geometry) {doc.removeAttribute('data-dc-aligned');return}
       const {host:origin,box,label}=geometry
+      const native=liveCard()
+      const current=native?.offsetWidth?native.getBoundingClientRect():null
+      // DOMRect includes the entering scale; offsetWidth does not. Retain
+      // subpixels when no transform is present to avoid a one-pixel seam.
+      const layoutWidth=native?.offsetWidth||geometry.width
+      const rect=current??box
+      const width=Math.abs(rect.width-layoutWidth)<=0.5?rect.width:layoutWidth
       // Use the native viewport's centre and gutters. Avoid stale absolute
       // coordinates when the sidebar or the window changes width.
       initialViewport??=host
@@ -62,9 +82,9 @@ function sharedHero(frame, routes, focus, input, drafts, outline) {
       surface.style.setProperty('--dc-switch-x',centre(origin)-host.left+'px')
       surface.style.setProperty('--dc-switch-y',(origin.top+6-initialViewport.top)+'px')
       const set=(key,value)=>doc.style.setProperty('--dc-'+key,value+'px')
-      set('card-x',centre(box)-viewport.left)
+      set('card-x',(current?current.left+current.width/2:centre(box))-viewport.left)
       set('card-y',box.top+dy-viewport.top)
-      set('card-width',Math.max(1,Math.min(box.width,viewport.width-24)))
+      set('card-width',Math.max(1,Math.min(width,viewport.width-24)))
       set('title-x',centre(label??box)-viewport.left)
       set('title-y',(label?.top??box.top-88)+dy-viewport.top)
       for (const [prop,value] of Object.entries(geometry.font??{})) doc.style.setProperty('--dc-'+prop,value)
@@ -72,6 +92,7 @@ function sharedHero(frame, routes, focus, input, drafts, outline) {
       doc.setAttribute('data-dc-aligned','')
       outline.paint()
     }
+    alignMounted=chat?align:undefined
     observer=new ResizeObserver(align)
     observer.observe(parent)
     if (chat) observer.observe(frame)
@@ -83,6 +104,7 @@ function sharedHero(frame, routes, focus, input, drafts, outline) {
       detach()
       if(owner!==anchor) return
       owner=undefined
+      alignMounted=undefined
       observer.disconnect()
       surface.remove()
     }
@@ -92,7 +114,7 @@ function sharedHero(frame, routes, focus, input, drafts, outline) {
     surface.remove()
     if (root) queueMicrotask(()=>root.unmount())
   }
-  return {attach,dispose}
+  return {attach,dispose,align:()=>alignMounted?.()}
 }
 
 // The native composer and Demo live in different documents. Only an empty
@@ -248,6 +270,7 @@ function installDemo(ctx,standalone) {
   frame.referrerPolicy='no-referrer'
   frame.setAttribute('sandbox','allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox')
   let channel, next, disposed=false, routes, rpc, connecting
+  const onReady=new Set()
   function post(message) {
     if(disposed)return
     if(!channel&&message.type==='native')next=message
@@ -335,6 +358,8 @@ function installDemo(ctx,standalone) {
     frame.contentWindow.postMessage({type:'dsh-chat:connect'},event.origin,[pair.port2])
     theme()
     if(next) {post(next);next=undefined}
+    for(const fn of onReady)fn()
+    onReady.clear()
     void refresh()
   }
   function Panel({inline=false,id,docked=false,transcript=false}={}) {
@@ -364,6 +389,8 @@ function installDemo(ctx,standalone) {
         resize.observe(target)
         place()
       }
+      // Child layout effects ran while the iframe was still parked.
+      if(!docked)hero.align()
       theme()
       void refresh()
       return ()=>{
@@ -402,11 +429,36 @@ function installDemo(ctx,standalone) {
   const hero=sharedHero(frame,routes,()=>post({type:'focus'}),shared,drafts,outline)
   routes.settings=async q=>(await gateway()).settings(q)
   routes.attachHero=hero.attach
-  routes.switchMode=async chat=>{
+  // The hero preference belongs to this installation, not to the session's
+  // preset. Selecting a history entry or sending the draft never changes it.
+  const modeKey='dsh-chat:new-mode:v1'
+  let preference='work',choice=0
+  if(native)try{if(localStorage.getItem(modeKey)==='chat')preference='chat'}catch{}
+  routes.rememberMode=chat=>{
+    if(!native)return
+    ++choice
+    preference=chat?'chat':'work'
+    try{localStorage.setItem(modeKey,preference)}catch{}
+  }
+  routes.restoreMode=(id,marker)=>{
+    if(preference!=='chat'||!marker)return
+    const generation=choice
+    let cancelled=false
+    const current=()=>!cancelled&&!disposed&&choice===generation&&!routes.inline.getSnapshot()&&
+      marker.isConnected&&marker.closest('[data-conversation-session]')?.dataset.conversationSession===id&&
+      (ctx.get?.('uiWorkspace')??ctx.uiWorkspace)?.mainReference?.sessionId===id
+    const restore=()=>{
+      if(current())void routes.switchMode(true,current).catch(()=>{}) // Leave unsupported Work drafts intact.
+    }
+    if(channel)restore()
+    else onReady.add(restore)
+    return ()=>{cancelled=true;onReady.delete(restore)}
+  }
+  routes.switchMode=async (chat,restore)=>{
     const workspace=routes.currentWorkspace()
     refs.mentions.stop()
     const saved=chat?await refs.prepare():[]
-    if(workspace!==routes.currentWorkspace())return
+    if(workspace!==routes.currentWorkspace()||(restore&&!restore()))return
     if(!chat){
       const detail={}
       const panel=frame.contentDocument?.querySelector('[data-dc-input]')
@@ -416,16 +468,30 @@ function installDemo(ctx,standalone) {
         if(!panel?.isConnected || !frame.getClientRects().length) return
       }
     }
-    return motion.switchTo(chat,()=>{
+    const navigate=()=>{
       drafts.before(chat,saved)
-      return chat?routes.newChat():routes.openStandard()
-    })
+      const result=chat?routes.newChat():routes.openStandard()
+      if(!restore)routes.rememberMode(chat)
+      return result
+    }
+    return restore?navigate():motion.switchTo(chat,navigate)
   }
   ctx.effect(()=>{
     const releaseRefs=refs.start()
     window.addEventListener('message',ready)
     observer.observe(document.body,{attributes:true,attributeFilter:['data-ds-dark-theme']})
     observer.observe(document.documentElement,{attributes:true,attributeFilter:['data-ds-dark-theme']})
+    // Only the packaged, CSP-pinned diagram runtime can be installed.
+    // The event accepts no code, URL or other input from the document.
+    const loadDiagram=()=>{
+      const doc=frame.contentDocument
+      if(!doc||frame.contentWindow?.mermaid||!doc.documentElement.hasAttribute('data-dc-embedded'))return
+      const script=doc.createElement('script')
+      script.textContent=DEMO_DIAGRAM
+      doc.head.append(script)
+      script.remove()
+    }
+    frame.addEventListener?.('dc-load-diagram',loadDiagram)
     frame.srcdoc=DEMO_DOCUMENT
     parking.appendChild(frame)
     document.body.appendChild(parking)
@@ -440,6 +506,7 @@ function installDemo(ctx,standalone) {
       observer.disconnect()
       for(const task of active.values()) task.abort()
       channel?.close()
+      frame.removeEventListener?.('dc-load-diagram',loadDiagram)
       frame.remove()
       parking.remove()
     }
@@ -477,7 +544,7 @@ function ModeSwitch({chat,routes,focus}) {
   async function choose(next) {
     setError('')
     try {
-      if (next===chat) { if(chat) focus(); return }
+      if (next===chat) { routes.rememberMode(chat); if(chat) focus(); return }
       await routes.switchMode(next)
     } catch(e) { setError(e?.message||(next?'无法打开 Chat':'无法切回标准模式')) }
   }

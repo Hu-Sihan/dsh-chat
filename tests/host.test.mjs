@@ -675,8 +675,10 @@ test('P36 | stable tool list across turns and skills; discovery never stages a f
      denied++
      return yield* normal(o)
    }
-   assert.deepEqual(o.tools?.map(t=>t.name),queries.slice(0,visible+1).some(q=>q.startsWith('#chat:'))?['create_file','skill']:['create_file'])
-   assert.match(o.messages.findLast(m=>m.role==='system').content[0].text,/已提供 create_file/)
+   assert.deepEqual(o.tools?.map(t=>t.name),['create_file'])
+   const sys=o.messages.findLast(m=>m.role==='system').content[0].text
+   assert.match(sys,/已提供 create_file/)
+   if(visible>=queries.findIndex(q=>q.startsWith('#chat:')))assert.match(sys,/教学方式/)
    visible++
    yield {type:'block-start',index:0,blockType:'tool-call'}
    yield {type:'block-end',index:0,block:{type:'tool-call',id:'unexpected',name:'create_file',
@@ -777,6 +779,8 @@ test('P41 | Chat skill calls are scoped and paired in native Work views after re
  const view=project(events,await mod('dsh-llm'))
  const {tools,toolErrors,calls}=view.stats[0].metrics
  assert.deepEqual(tools,[{name:'skill',count:3}])
+ assert.deepEqual(view.turns[0].tools,tools)
+ assert.equal(view.turns[0].toolErrors,1)
  assert.equal(toolErrors,1)
  assert.deepEqual(calls.map(c=>c.hint),[null,'chat-office','chat-summary'])
  assert.deepEqual(view.tools.map(t=>[t.root.call.name,t.root.isError]),[['skill',true],['skill',false],['skill',false]])
@@ -853,4 +857,108 @@ test('P49 | web_search is a one-turn opt-in and records native results',async t=
   assert.equal(queries[0].query,'DSH NEXT')
   assert.equal(queries[0].llmProvider,'mock')
   assert.ok(sourced)
+})
+
+test('Chinese guide: Work unaffected, no workspace fallback, no cross-turn persistence',async t=>{
+ const h=await harness()
+ t.after(h.close)
+ const chat=await h.open('zh-plain')
+ const work=await h.open('zh-normal','standard')
+ const q='请润色：这项修改缩短了时间和错误率。'
+ ok(await h.send(work,q))
+ assert.doesNotMatch(prompt(h.adapter.requests.at(-1)),/中文回复直接回应问题|中文表达审校/)
+ ok(await h.send(chat,q))
+ const request=h.adapter.requests.at(-1)
+ assert.match(prompt(request),/中文表达审校/)
+ assert.equal(request.messages.at(-1).content[0].text,q)
+ assert.equal(request.tools,undefined)
+ assert.doesNotMatch(JSON.stringify(chat.session.snapshotEvents().filter(e=>e.type==='system/message')),/中文表达审校/)
+ ok(await h.send(chat,'你好'))
+ assert.match(prompt(h.adapter.requests.at(-1)),/中文回复直接回应问题/)
+ assert.doesNotMatch(prompt(h.adapter.requests.at(-1)),/中文表达审校/)
+ ok(await h.send(chat,'#chat:chat-zh-audit\n这段话怎么样'))
+ assert.equal(prompt(h.adapter.requests.at(-1)).split('中文表达审校').length,2)
+ ok(await h.send(chat,'#chat:off\n你好'))
+ assert.doesNotMatch(h.adapter.requests.at(-1).messages.findLast(m=>m.role==='system').content[0].text,/中文表达审校/)
+})
+test('Chinese audit: native workspace skill can be called once, next turn stays light',async t=>{
+ const fs=await import('node:fs/promises')
+ const root=await mkdtemp(join(tmpdir(),'chat-zh-'))
+ const id='zh-audit'
+ const h=await harness(join(root,'sessions'),true)
+ t.after(async()=>{await h.close();await fs.rm(root,{recursive:true,force:true})})
+ const a=await h.open(id)
+ const dir={id:'W',sessionIds:[id],path:root}
+ h.ctx.provide('workspaceRegistry',{list:()=>[dir],get:()=>dir})
+ const normal=h.adapter.stream.bind(h.adapter)
+ let calls=0
+ h.adapter.stream=async function*(o){
+   const skill=o.tools?.find(t=>t.name==='skill')
+   if(!skill)return yield* normal(o)
+   assert.deepEqual(skill.parameters.properties.name.enum,['chat-zh-audit'])
+   assert.doesNotMatch(prompt(o),/中文表达审校/)
+   calls++
+   yield {type:'block-start',index:0,blockType:'tool-call'}
+   yield {type:'block-end',index:0,block:{type:'tool-call',id:'zh',name:'skill',arguments:JSON.stringify({name:'chat-zh-audit'})}}
+   yield {type:'finish',reason:{kind:'tool-calls'}}
+ }
+ ok(await h.send(a,'帮我去掉 AI 味：这个方案很不错。'))
+ assert.equal(calls,1)
+ assert.match(h.adapter.requests.at(-1).messages.find(m=>m.role==='tool').content[0].text,/中文表达审校/)
+ assert.ok(a.session.snapshotEvents().some(e=>e.type==='tool/call'&&e.data.name==='skill'))
+ ok(await h.send(a,'谢谢'))
+ assert.equal(calls,1)
+ assert.match(prompt(h.adapter.requests.at(-1)),/中文回复直接回应问题/)
+ assert.doesNotMatch(JSON.stringify(h.adapter.requests.at(-1)),/中文表达审校|chat-zh-audit/)
+})
+
+test('Native stats | only effective Chat loads are counted, survive JSONL, no extra model steps',async t=>{
+ const fs=await import('node:fs/promises')
+ const root=await mkdtemp(join(tmpdir(),'dsh-chat-stats-'))
+ const storage=join(root,'log')
+ let h=await harness(storage,true)
+ t.after(async()=>{await h.close();await fs.rm(root,{recursive:true,force:true})})
+ const {project}=await import('./native-views.mjs')
+ const llm=await mod('dsh-llm')
+ const w={id:'W',path:root,sessionIds:['stats-w']}
+ h.ctx.provide('workspaceRegistry',{list:()=>[w],get:()=>w})
+ const a=await h.open('stats-w')
+ const b=await h.open('stats-p')
+ ok(await h.send(a,'#chat:translate\nhello'))
+ ok(await h.send(a,'bye'))
+ ok(await h.send(a,'#chat:off\n总结文档'))
+ ok(await h.send(b,'请去掉 AI 味：效率得到极大提升。'))
+ ok(await h.send(b,'谢谢'))
+ assert.equal(h.adapter.requests.length,5)
+ function verify(agent,want){
+   const events=agent.session.snapshotEvents()
+   assert.equal(events.filter(e=>e.type==='tool/call'||e.type==='tool/result').length,0)
+   const {turns}=project(events,llm)
+   assert.deepEqual(turns.map(t=>t.tools),want.map(s=>s?[{name:'skill',count:1}]:[]))
+   assert.deepEqual(turns.map(t=>t.steps.flatMap(s=>s.calls.map(x=>x.hint))),want.map(s=>s?[s]:[]))
+ }
+ verify(a,['translate','translate',null])
+ verify(b,['chat-zh-audit',null])
+ await h.close()
+ h=await harness(storage,true)
+ verify(await h.open('stats-w',CHAT,true),['translate','translate',null])
+ verify(await h.open('stats-p',CHAT,true),['chat-zh-audit',null])
+})
+
+test('Chat skills | real candidate metadata, no fake call if model answers directly',async t=>{
+ const h=await harness(undefined,true)
+ t.after(h.close)
+ const id='candidate-only',a=await h.open(id)
+ const w={id:'W',sessionIds:[id]}
+ h.ctx.provide('workspaceRegistry',{list:()=>[w],get:()=>w})
+ ok(await h.send(a,'请去掉 AI 味，只给我改稿：我们推出了全新方案。'))
+ const request=h.adapter.requests.at(-1)
+ const tool=request.tools.find(item=>item.name==='skill')
+ assert.deepEqual(tool.parameters.properties.name.enum,['chat-zh-audit'])
+ assert.match(tool.description,/去 AI 味/)
+ assert.match(prompt(request),/先调用 skill/)
+ assert.doesNotMatch(prompt(request),/中文表达审校/)
+ assert.equal(a.session.snapshotEvents().filter(e=>e.type==='tool/call'||e.type==='plugin:dsh-chat/skill').length,0)
+ ok(await h.send(a,'你好'))
+ assert.equal(h.adapter.requests.at(-1).tools.some(t=>t.name==='skill'),false)
 })

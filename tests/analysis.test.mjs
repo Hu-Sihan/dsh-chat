@@ -30,7 +30,8 @@ test('statistics: quoted values, reordered groups, zero and missing are distinct
   assert.equal(workbook(table('ID,说明\n001,=2+2')).subarray(0,2).toString(),'PK')
 })
 test('automatic guidance does not become persistent skill selection',()=>{
-  assert.equal(builtinIds.length,13)
+  assert.equal(builtinIds.length,14)
+  assert.ok(builtinIds.includes('chat-zh-audit'))
   for(const id of builtinIds)assert.ok(promptFor(id).includes(lookup(id).text))
   const text='请给初学者写一份通知，同时指出 Python 的边界问题'
   const notes=route({body:text},[]).notes
@@ -94,4 +95,38 @@ test('P49 | reject private paths before search and do not expose provider errors
   assert.ok(result.isError)
   assert.equal(calls,1)
   assert.doesNotMatch(result.content[0].text,/private provider detail/)
+})
+
+test('Chinese audit: requests, quoted text and explicit skill priority',()=>{
+  const match=(body,system=promptFor('off'),files=[])=>route({body,system},files).skills
+  for(const q of ['请去掉 AI 味：这个方案很有价值','润色这段话：我们有个计划','检查这句话的动宾搭配','帮我矫正口癖','把这句话改得自然一点','中文审校：这里有点别扭']){
+    assert.deepEqual(match(q),['chat-zh-audit'],q)
+    assert.deepEqual(match(q,promptFor('translate')),['translate'])
+  }
+  for(const q of ['你好','解释一下去AI味的原理','不要润色，直接回答','请问如何润色这一段','翻译成英语：请润色','“帮我润色”是什么意思？','[中文审校](attach://abc/content.docx)','只输出 JSON：润色','校对英文','润色按钮点了没反应']){
+    assert.ok(!match(q).includes('chat-zh-audit'),q)
+  }
+  assert.deepEqual(match('请润色并总结：这套方案'),['chat-zh-audit','chat-summary'])
+  assert.deepEqual(match('帮我审校',promptFor('off'),['s/content.docx']),['chat-office','chat-zh-audit'])
+  assert.deepEqual(match('你好',promptFor('chat-zh-audit')),['chat-zh-audit'])
+  assert.deepEqual(match('给同事解释一下什么是缓存，用两三句自然的中文。'),[])
+  assert.deepEqual(match('解释一下什么是缓存'),['explain'])
+  assert.deepEqual(match('简短解释一下什么是缓存',promptFor('explain')),['explain'])
+})
+test('Chinese guidance: short by default, inline fallback only without a skill executor',async()=>{
+  const {expressionGuide,guideRequest}=await import('../src/expression.mjs')
+  const full=lookup('chat-zh-audit').text
+  const body='请润色：这个功能很好'
+  assert.ok(expressionGuide('你好').length<100)
+  assert.equal(expressionGuide(body,'translate'),'')
+  assert.ok(!expressionGuide(body,undefined,true).includes(full))
+  assert.ok(!expressionGuide(body,'chat-zh-audit').includes(full))
+  assert.ok(expressionGuide(body).includes(full))
+  const system=promptFor('off'),m={role:'system',content:[{type:'text',text:system}]}
+  const r={messages:[m,{role:'user',content:[{type:'text',text:body}]}]}
+  const guided=guideRequest(r,{system,body})
+  assert.equal(m.content[0].text,system)
+  assert.ok(guided.messages[0].content[0].text.includes(full))
+  assert.equal(guided.messages[1],r.messages[1])
+  assert.ok(!guideRequest(r,{system,body:'你好'}).messages[0].content[0].text.includes(full))
 })

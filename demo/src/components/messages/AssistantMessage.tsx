@@ -71,7 +71,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         const chunk=segment(calls[i-1]?.at??0,call.at??0)
         const prior=buildReplyView(chunk,false)
         const status=call.status==='running'&&!streaming?'cancelled':call.status
-        const title=call.skill?'技能':call.tool==='create_file'?'生成文件':call.tool==='read_attachment'?'读取附件':operations[call.operation||call.tool]||'处理附件'
+        const title=call.skill?(call.origin==='model'?'模型调用技能':call.origin==='host'?'宿主加载技能':'技能'):call.tool==='create_file'?'生成文件':call.tool==='read_attachment'?'读取附件':operations[call.operation||call.tool]||'处理附件'
         return <div key={call.index} data-dc-action={call.tool}>
           {!!chunk.blocks.length&&<ReplyArea message={chunk} view={prior} streaming={false} hasResponse={true}/>}
           {prior.answer&&<Markdown className="ds-assistant-message-main-content" content={prior.answer.markdown} loading={false} cacheKey={message.id+':'+call.index} disableLink={false} sources={prior.sources}/>}

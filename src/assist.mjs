@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto'
 import {lookup} from './skills.mjs'
+import {auditId,auditRequest} from './expression.mjs'
 import {pool} from './attachment-pool.mjs'
 import {calculate,analyze,table} from './analysis.mjs'
 import {workbook} from './workbook.mjs'
@@ -23,7 +24,18 @@ const intents=[
 export function route(binding,locations){
   const text=(binding?.body??'').replace(/\[[^\]\n]{1,1024}\]\(attach:\/\/[^\n]*?\)/g,'').slice(0,12000)
   const pinned=binding?.system?.match(/\[Chat Skill ([a-z0-9-]+) v/)?.[1]
-  const matches=intents.filter(([,pattern])=>pattern.test(text)).map(([id])=>id)
+  const audit=!pinned&&auditRequest(text)
+  // Quoted material may itself mention a plan, code or data. Match other
+  // requests in the same instruction, not arbitrary words in the sample.
+  // The teaching recipe requires an example and a closing misconception.
+  // Respect explicit brevity unless the user pinned that teaching skill.
+  const brief=/(?:简短|简要|简洁|一句话|言简意赅|长话短说|简明|简答|[一二两三四五六七八九十\d]{1,3}\s*(?:句|字以内|个字以内)|in (?:one|two|three) sentences?)/i.test(text)
+  const matches=intents.filter(([id,pattern])=>{
+    if(brief&&id==='explain')return false
+    if(audit&&id==='write')return false
+    return pattern.test(audit||text)
+  }).map(([id])=>id)
+  if(audit)matches.unshift(auditId)
   const csv=locations.filter(s=>/\.csv$/i.test(s)).map(s=>'attach://'+s)
   const data=!!csv.length||matches.includes('data')||pinned==='chat-data'||/绘图|作图|可视化|画图|聚合|总额|汇总表|analyze_table|create_chart|bar graph/i.test(text)
   const math=data||matches.includes('math')||pinned==='chat-math'||/重算|换算|算出|增长率|平均|calculate|[0-9]+%/i.test(text)
@@ -33,7 +45,7 @@ export function route(binding,locations){
   if(locations.some(s=>/\.(docx?|xlsx)$/i.test(s))&&!matches.includes('office'))matches.unshift('office')
   const skills=pinned?[pinned]:matches.slice(0,4).map(k=>lookup(k)?k:'chat-'+k)
   const notes=pinned?'':skills.map(k=>lookup(k).text).join('\n')
-  return {math,data,csv,search,time,notes,skills}
+  return {math,data,csv,search,time,notes,skills,pinned}
 }
 const string={type:'string'}
 function tool(name,description,properties,required){

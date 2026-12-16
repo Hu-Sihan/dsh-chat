@@ -1,7 +1,7 @@
 // Run the installed DSH trajectory and statistics definitions on real
 // persisted Session events, without launching a renderer or a provider.
 import {createRequire} from 'node:module'
-import {openSync,readSync,closeSync} from 'node:fs'
+import {readFileSync,openSync,readSync,closeSync} from 'node:fs'
 import {join} from 'node:path'
 import {homedir} from 'node:os'
 import {transformSync} from 'esbuild'
@@ -10,6 +10,7 @@ export function project(events,llm){
  const dir=process.env.DSH_ASAR||join(homedir(),'AppData/Local/Programs/DSH NEXT/resources/app.asar')
  const fd=openSync(dir,'r')
  const read=(count,at)=>{const b=Buffer.alloc(count);readSync(fd,b,0,count,at);return b}
+ let buildTurns,builder
  const defs=[]
  try{
   const header=read(16,0),start=header.readUInt32LE(4)+8
@@ -29,12 +30,17 @@ export function project(events,llm){
   source('dsh-client-ui-trajectory','trajectory-assistant-definition.ts').registerTrajectoryAssistantDefinition(ctx)
   source('dsh-client-ui-trajectory','trajectory-tool-definition.ts').registerTrajectoryToolDefinition(ctx)
   source('dsh-client-ui-trajectory','trajectory-message-definitions.ts').registerTrajectoryMessageDefinitions(ctx)
+  builder=source('dsh-client-ui-trajectory','trajectory-snapshot-builder.ts').trajectoryViewDefinition.create()
+  buildTurns=source('dsh-experimental-client-ui-stats','stats-aggregate.ts').buildTurns
   source('dsh-experimental-client-ui-stats','stats-definition.ts').registerStatsDefinitions(ctx)
  }finally{closeSync(fd)}
  const result={}
+ const code=readFileSync(new URL('../client/native-messages.js',import.meta.url),'utf8')
+ Function('ctx',code+';registerChatSkillStats(ctx)')({uiConversation:{events:{register:d=>defs.push(d)}}})
+ const inner=[],nodes=[]
  for(const def of defs){
   const key=def.kind==='trajectory-tool-call'?'tools':def.kind==='trajectory-input-message'?'inputs':def.target
-  if(!['tools','inputs'].includes(key)&&!def.match({type:'step/start',data:{turn:1,step:1}}))continue
+  if(def.kind!=='dsh-chat-skill-load'&&!['tools','inputs'].includes(key)&&!def.match({type:'step/start',data:{turn:1,step:1}}))continue
   const groups=new Map()
   for(const event of events){
    const m=def.match(event)
@@ -49,7 +55,11 @@ export function project(events,llm){
     if(c){c.matches.push(match);c.state=def.update(c,match)}
    }
   }
-  result[key]=Array.from(groups.values(),c=>def.buildViewNode(c)?.data)
+  if(def.target==='trajectory')nodes.push(...Array.from(groups.values(),c=>def.buildViewNode(c)).filter(Boolean))
+  if(def.kind==='dsh-chat-skill-load')inner.push(...Array.from(groups.values(),c=>def.buildViewNode(c)))
+  else result[key]=Array.from(groups.values(),c=>def.buildViewNode(c)?.data)
  }
+ result.turns=buildTurns([...result.stats.map(data=>({data})),...inner])
+ result.timeline=builder.replace({nodes})
  return result
 }

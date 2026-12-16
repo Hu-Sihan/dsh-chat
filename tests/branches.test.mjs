@@ -140,3 +140,53 @@ test('paged history restores the original skill from the matching inbox entry',a
   await branches.edit('root',{...first,userId:'m',inboxSeq:undefined,raw:'hello'},'edit')
   assert.equal(traces.send[0].text,'#chat:translate\nedit')
 })
+
+test('Inspection | active live step, inactive calls, partial history and branch totals',async()=>{
+ const {branchGraph}=await import('../src/branch-model.mjs')
+ const src=await readFile(new URL('../client/native-messages.js',import.meta.url),'utf8')
+ const inspect=Function('branchGraph',src+';return branchInspection')(branchGraph)
+ const path=tip=>({type:'plugin:dsh-chat/path',ignorable:true,data:{v:1,tip}})
+ const ask=(turn,id)=>[{type:'step/start',data:{turn,step:1}},
+   {type:'user/message',surfaceOp:'append',data:{id,source:{kind:'user'}}}]
+ const answer=turn=>({type:'assistant/message',surfaceOp:'append',data:{turn,message:{id:'r'+turn,content:[]}}})
+ const history=[...ask(1,'x'),answer(1),...ask(2,'y'),answer(2)]
+ assert.equal(inspect(history),null)
+ const events=[...history,path('a:1:1'),...ask(3,'z')].map((e,seq)=>({...e,seq}))
+ const f=inspect(events.map(event=>({event})))
+ const turns=[1,2,3].map(turn=>({turn,steps:Array(turn).fill({})}))
+ const stats=f.stats({turns,stepCount:6})
+ assert.deepEqual(stats.turns,[turns[0],turns[2]])
+ assert.equal(stats.stepCount,4)
+ const input={requests:turns,eventNodes:[{kind:'user',seq:1},{kind:'user',seq:4},{seq:5,callId:'old'}],
+   runningCalls:[{turn:2,callId:'old'},{turn:3,callId:'new'}],callSchemas:new Map([['old',1],['new',2]]),
+   eventLocations:new Map([[1,'a'],[4,'b']]),partial:{turn:2},systemPrompts:[{seq:5}]}
+ const timeline=f.trajectory(input)
+ assert.deepEqual([...timeline.callSchemas.keys()],['new'])
+ assert.deepEqual([...timeline.eventLocations.keys()],[1])
+ assert.equal(timeline.runningCalls.length,1)
+ assert.equal(timeline.partial,null)
+ assert.equal(timeline.systemPrompts.length,0)
+ assert.equal(input.callSchemas.size,2)
+ assert.deepEqual(inspect(events.slice(6)).stats({turns}).turns,[])
+})
+
+test('Branch ordinal | scoped labels only, retry deduplication, cursor at question',async()=>{
+ const {branchGraph}=await import('../src/branch-model.mjs')
+ const src=await readFile(new URL('../client/native-messages.js',import.meta.url),'utf8')
+ const inspect=Function('branchGraph',src+';return branchInspection')(branchGraph)
+ const path=tip=>({type:'plugin:dsh-chat/path',ignorable:true,data:{v:1,tip}})
+ const events=[path(null),{type:'step/start',data:{turn:4,step:1}},{type:'user/message',surfaceOp:'append',data:{id:'q',source:{kind:'user'}}},
+   {type:'step/start',data:{turn:4,step:1}},{type:'step/start',data:{turn:4,step:2}},
+   {type:'assistant/message',surfaceOp:'append',data:{turn:4,step:2,message:{id:'r',content:[]}}}]
+ const f=inspect(events)
+ const label=f.label((name,p)=>p)
+ const raw={turn:4,step:2}
+ assert.deepEqual(label('turn.toggle.aria',raw),{turn:1,step:2})
+ assert.deepEqual(label('turn.label',raw),{turn:1,step:2})
+ assert.strictEqual(label('step.label',raw),raw)
+ assert.equal(raw.turn,4)
+ assert.deepEqual(f.activity({turns:4,steps:7,llmMs:97}),{turns:1,steps:2,llmMs:97})
+ const stop=inspect([...events,path('u:q')])
+ assert.deepEqual(stop.activity({turns:4,steps:7}),{turns:0,steps:0})
+ assert.equal(stop.label((k,p)=>p.turn)('turn.label',raw),1)
+})

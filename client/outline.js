@@ -25,7 +25,7 @@ function composerOutline(frame) {
     }
     // Track real resizes but never substitute the iframe's rounded left edge.
     if(!bounds || bounds.viewport!==window.innerWidth || Math.abs(bounds.hostWidth-parent.width)>20 ||
-       Math.abs(bounds.hostLeft-parent.left)>20 || (!chat && Math.abs(r.width-bounds.width)>20))
+       Math.abs(bounds.hostLeft-parent.left)>20 || Math.abs(r.width-bounds.width)>(chat?1:20))
       bounds={viewport:window.innerWidth,left:r.left,width:r.width,hostLeft:parent.left,hostWidth:parent.width}
     node.style.setProperty('corner-shape',curve,'important')
     node.style.setProperty('border-radius',radius,'important')

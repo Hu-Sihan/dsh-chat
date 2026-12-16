@@ -12,9 +12,20 @@ export function nativeShell(ctx,host,sessions,workspace){
  const session={sessionId:id,loadOlder:()=>host.older?.(),getSnapshot:()=>list.byId.b1,subscribe:sessions.list.subscribe,
    cancel:async()=>{update({running:false});return {ok:true}}}
  let entries=[],revision=0
+ const inspectors=['stats','trajectory'].map(id=>({options:{id},component:props=>{
+   const turns=id==='stats'?props.useStats(s=>s.turns):props.useTrajectory(s=>s.requests)
+   if(props.t)return h('span',{'data-ordinal':id},turns.map(row=>props.t('turn.label',{turn:row.turn})).join(','))
+   return h('span',{'data-branch-test':id},turns.map(t=>t.turn).join(',')+':'+String(props.useProjection('sessionStats')))
+ }}))
+ const activity={options:{id:'activity'},component:React.memo(function ActivityPill(props){
+   const stats=props.useProjection('sessionStats')
+   if(!stats.steps)return null
+   return h('span',{'data-active-count':''},props.t('stats.counts',{turns:stats.turns,steps:stats.steps}))
+ })}
+ ctx.slots.subscribe=()=>()=>{}
  const original=ctx.slots.entriesOfSlot
  const headerStore={create(){throw Error('must reuse the live header store')}}
- ctx.slots.entriesOfSlot=name=>name==='conversation.session.header'?[{store:headerStore}]:original(name)
+ ctx.slots.entriesOfSlot=name=>name==='conversation.composer.dock'?[activity]:name==='conversation.view'?inspectors:name==='conversation.session.header'?[{store:headerStore}]:original(name)
  const register=ctx.slots.register
  ctx.slots.register=(opts,View)=>{
    const remove=register(opts,View)
@@ -121,12 +132,12 @@ export function nativeShell(ctx,host,sessions,workspace){
        style:{position:'absolute',inset:'32px 0 0'}},h(host.frame,{hero},h(Boundary,null,
         h('div',{'data-conversation-scroll':'',style:{height:'100%',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:hero?'center':'flex-start',position:'relative',overflowY:'auto',scrollbarGutter:overlay?'auto':'stable'}},
          !hero&&(row.view==='分支'&&host.tree?h('div',{style:{flex:1,width:'95%',overflow:'auto'}},
-           h(host.tree,{...host.injectTree(id),openView:()=>update({view:'会话'})})):row.view&&row.view!=='会话'?h('div',{'data-inspect':'','data-conversation-composer-overlay':'',style:{flex:1,minHeight:0,width:'100%',overflow:'hidden',background:'#242424'}},row.view):h('div',{'data-slot':'conversation.session',style:{display:'contents'}},h(WorkBody))),
+           h(host.tree,{...host.injectTree(id),openView:()=>update({view:'会话'})})):row.view&&row.view!=='会话'?h('div',{'data-inspect':'','data-conversation-composer-overlay':'',style:{flex:1,minHeight:0,width:'100%',overflow:'hidden',background:'#242424'}},row.view,host.probe&&h(inspectors[row.view==='统计'?0:1].component,host.probe)):h('div',{'data-slot':'conversation.session',style:{display:'contents'}},h(WorkBody))),
          h('div',{'data-composer-seat':'',style:{width:hero?'78%':'100%',flex:'none',...hero?{marginBottom:16}:{marginTop:'auto',display:'flex',flexDirection:'column',position:overlay?'absolute':'sticky',left:0,right:0,bottom:0,zIndex:9,willChange:'transform',background:'linear-gradient(transparent,#161619 36px)'}}},
            hero&&h('h2',{},'开始'),h('div',{'data-composer-card':'',style:{width:hero?'100%':'78%',marginInline:'auto',border:'1px solid gray',borderRadius:20,height:120,boxSizing:'border-box'}},
             h('textarea',{placeholder:'标准输入'}),h('button',{'aria-label':'发送',style:{width:34,height:34}},h('svg',{}))),
             !hero&&h('div',{'data-composer-dock':'',style:{textAlign:'center',height:26}},
-              h('button',{onClick:()=>host.meter=true},'上下文 17 · 输出 4'))))))))
+              host.probe?.t&&h(activity.component,host.probe),h('button',{onClick:()=>host.meter=true},'上下文 17 · 输出 4'))))))))
  }
 }
 export async function runNative({page,editor,frame},reject=false,question='你好'){

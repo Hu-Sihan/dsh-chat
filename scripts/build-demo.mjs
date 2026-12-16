@@ -37,17 +37,31 @@ const result=await build({
           '.png':'dataurl','.svg':'dataurl','.gif':'dataurl','.jpg':'dataurl'},
   plugins:[{name:'single-document',setup(b){
     b.onResolve({filter:/^mermaid$/},()=>({path:'mermaid',namespace:'embedded'}))
-    b.onLoad({filter:/.*/,namespace:'embedded'},()=>({contents:'export default globalThis.mermaid'}))
+    b.onLoad({filter:/.*/,namespace:'embedded'},()=>({contents:`
+      if(!globalThis.mermaid){
+        const source=document.getElementById('dc-diagram-runtime')
+        if(source){
+          const script=document.createElement('script')
+          script.textContent=source.textContent
+          document.head.append(script)
+          script.remove()
+        }else window.frameElement?.dispatchEvent(new Event('dc-load-diagram'))
+      }
+      if(!globalThis.mermaid)throw Error('Diagram runtime unavailable')
+      export default globalThis.mermaid
+    `}))
   }}],
 })
 const asset=ext=>result.outputFiles.find(f=>f.path.endsWith(ext))?.text
 let js=asset('.js'), css=asset('.css')
 if(!js || !css || result.outputFiles.length!==2) throw Error('Expected one script and one stylesheet')
-if(result.metafile.inputs['embedded:mermaid']){
-  inputs.add(mermaid)
-  const graph=read(join(mermaid,'dist','mermaid.min.js')).replace(/^\/\/# sourceMappingURL=.*$/gm,'')
-  js=graph+'\n;globalThis.mermaid.initialize({startOnLoad:false,securityLevel:"strict"});\n'+js
-}
+if(!result.metafile.inputs['embedded:mermaid'])throw Error('Missing diagram module')
+inputs.add(mermaid)
+const graph=read(join(mermaid,'dist','mermaid.min.js')).replace(/^\/\/# sourceMappingURL=.*$/gm,'')
+  .replace(/<\/script/gi,'<\\/script')+'\n;globalThis.mermaid.initialize({startOnLoad:false,securityLevel:"strict"});'
+// Every target supports WOFF2. Don't embed duplicate WOFF/TTF fallback
+// bytes when that face already has a WOFF2 source.
+css=css.replace(/(url\(data:font\/woff2;[^)]+\) format\("woff2"\)),url\(data:font\/woff;[^)]+\) format\("woff"\),url\(data:font\/ttf;[^)]+\) format\("truetype"\)/g,'$1')
 for(const path of Object.keys(result.metafile.inputs)){
   if(path.startsWith('embedded:')) continue
   let dir=dirname(resolve(root,path))
@@ -74,13 +88,14 @@ const sha=text=>createHash('sha256').update(text).digest('base64')
 js=js.replaceAll('\r\n','\n').replace(/<\/script/gi,'<\\/script')
 css=css.replace(/<\/style/gi,'<\\/style')
 const csp=[
-  "default-src 'none'", "script-src 'sha256-"+sha(js)+"'", "style-src 'unsafe-inline'",
+  "default-src 'none'", "script-src 'sha256-"+sha(js)+"' 'sha256-"+sha(graph)+"'", "style-src 'unsafe-inline'",
   "img-src data: blob:", "font-src data:", "connect-src 'none'", "base-uri 'none'", "form-action 'none'",
 ].join('; ')
 const html=read(join(demo,'src','index.html'))
   .replace('</head>',()=>'<meta http-equiv="Content-Security-Policy" content="'+csp+'">\n'+
     '<meta name="application-version" content="'+pkg.version+'">\n<style>'+css+'</style>\n</head>')
   .replace('</body>',()=>'<script type="text/plain" id="third-party-notices">'+notices.replace(/<\/script/gi,'<\\/script')+'</script>\n'+
+    '<script type="text/plain" id="dc-diagram-runtime">'+graph+'</script>\n'+
     '<script>'+js+'</script>\n</body>')
 if(!html.includes('<script>')) throw Error('Missing HTML shell')
 writeFileSync(join(work,'app.html'),html)

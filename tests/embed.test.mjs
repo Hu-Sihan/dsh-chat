@@ -138,6 +138,8 @@ function desktop({fallback,blank,hero,testModels}) {
   data.rules=[]
   ctx.uiConversation={userText:{register(rule){data.rules.push(rule);return ()=>data.rules.splice(data.rules.indexOf(rule),1)}}}
   data.bindingSession=sessions.binding?.('b1')?.session
+  if(window.startAway)data.update({blank:false})
+  window.began=performance.now()
   window.plugin.apply(ctx)
   data.workSlot=slots['conversation.user.text.node']
   data.frame=slots['conversation.hero.frame'].View
@@ -197,7 +199,7 @@ function desktop({fallback,blank,hero,testModels}) {
   data.dispose=()=>{view.unmount();for(const fn of disposers.reverse()) fn?.()}
 }
 
-async function setup(t,fallback=false,blank=false,hero=false,workMenu=false,testModels){
+async function setup(t,fallback=false,blank=false,hero=false,workMenu=false,testModels,coldMode){
   // The existing DSH fixture exposes its packaged React. Use a separate
   // secure, fully intercepted origin so srcdoc can use IndexedDB.
   const fixture=await launch({plugin:null})
@@ -241,6 +243,31 @@ async function setup(t,fallback=false,blank=false,hero=false,workMenu=false,test
     await installMenu(page)
     await page.addScriptTag({content:'window.installWork='+workHost.toString()})
   }
+  if(coldMode)await page.evaluate(mode=>{
+    localStorage.setItem('dsh-chat:new-mode:v1',mode)
+    window.startAway=true
+    const mounted=new MutationObserver(()=>{
+      const button=document.querySelector('#native-new')
+      if(!button)return
+      mounted.disconnect()
+      button.addEventListener('click',()=>{
+        window.clicked=performance.now()
+        host.update({blank:true})
+      },{once:true})
+      button.click()
+    })
+    mounted.observe(document.querySelector('#root'),{childList:true,subtree:true})
+    window.firstInput=new Promise(resolve=>{
+      function check(){
+        const frame=document.querySelector('[data-dc-inline] iframe')
+        const editor=frame?.contentDocument?.querySelector('textarea[placeholder]')
+        if(!editor?.offsetWidth||editor.disabled||editor.readOnly)return requestAnimationFrame(check)
+        const now=performance.now()
+        resolve({ms:Math.round(now-window.began),clickMs:Math.round(now-window.clicked),diagramLoaded:!!frame.contentWindow.mermaid})
+      }
+      requestAnimationFrame(check)
+    })
+  },coldMode)
   await page.evaluate(desktop,{fallback,blank,hero,testModels})
   const iframe=page.locator('iframe[data-dsh-chat-demo]')
   const frame=page.frameLocator('iframe[data-dsh-chat-demo]')
@@ -2204,4 +2231,143 @@ test('P51 | long model list remains scrollable and selectable in a narrow window
  assert.deepEqual(info,{scroll:true,aligned:true,inside:true})
  await frame.getByRole('option').last().click()
  assert.match(await trigger.textContent(),/模型 24/)
+})
+
+test('Branch views | active skill, settlement and cursor-only changes reach native inspectors',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ await runNative(app,false,'审校样例')
+ await page.evaluate(()=>{
+   const name='chat-zh-audit',callId='s1',meta={turn:1,step:1}
+   const call={type:'tool-call',name:'skill',id:callId,arguments:JSON.stringify({name})}
+   host.events=[{type:'step/start',data:meta},host.question,
+     {type:'assistant/message',data:{...meta,message:{id:'r',content:[call]}}},
+     {type:'tool/call',data:{...meta,callId,name:'skill',arguments:call.arguments}}]
+   host.publish(host.events)
+ })
+ const badge=page.locator('[data-dc-skill=chat-zh-audit]')
+ await page.locator('[data-dc-skill=chat-zh-audit][data-state=running]').waitFor({timeout:4000})
+ assert.match(await badge.innerText(),/模型调用技能/)
+ await page.evaluate(()=>{
+   const answer=turn=>({type:'assistant/message',data:{turn,step:turn===1?2:1,message:{id:'a'+turn,content:[{type:'text',text:'回信'+turn}]}}})
+   host.cursor=tip=>({type:'plugin:dsh-chat/path',ignorable:true,data:{v:1,tip}})
+   host.events.push({type:'tool/result',data:{turn:1,step:1,meta:{name:'chat-zh-audit'},message:{toolCallId:'s1',isError:false}}},
+     {type:'step/start',data:{turn:1,step:2}},answer(1),
+     {type:'step/start',data:{turn:2,step:1}},host.cursor(null),
+     {type:'user/message',data:{...host.question.data,id:'u2'}},answer(2),host.cursor('a:1:1'))
+   const turns=[1,2].map(turn=>({turn,steps:[{}]}))
+   host.probe={useStats:f=>f({turns}),useProjection:()=>99,useTrajectory:f=>f({requests:turns,eventNodes:[],eventLocations:new Map(),callSchemas:new Map(),runningCalls:[]})}
+   host.publish(host.events)
+   host.update({running:false})
+ })
+ await page.locator('[data-dc-skill=chat-zh-audit][data-state=done]').waitFor({timeout:4000})
+ assert.equal(await badge.count(),1)
+ for(const [tab,id] of [['统计','stats'],['轨迹','trajectory']]){
+   await page.getByRole('button',{name:tab,exact:true}).click()
+   const selector='[data-branch-test='+id+']'
+   const observe=turn=>page.waitForFunction(([selector,text])=>document.querySelector(selector)?.textContent===text,
+     [selector,turn+':'+(id==='stats'?'undefined':'99')],{timeout:4000})
+   await observe(1)
+   await page.evaluate(()=>host.publish([...host.events,host.cursor('a:2:1')]))
+   await observe(2)
+   await page.evaluate(()=>host.publish(host.events))
+   await observe(1)
+ }
+})
+
+test('Branch ordinal | sibling roots, continuation, activity and new-chat memory',async t=>{
+ const app=await setup(t,false,false,'references','native')
+ const {page}=app
+ const mode=async()=>page.locator('.dc-group [aria-checked=true]').innerText()
+ const reset=async()=>{
+   await page.evaluate(()=>host.dispose())
+   await page.evaluate(desktop,{fallback:false,blank:false,hero:'references'})
+   await page.waitForFunction(()=>host.loads&&host.ready&&host.catalogs&&!document.querySelector('[data-dc-motion]'))
+   await page.waitForTimeout(140)
+   return mode()
+ }
+ const first=await mode()
+ await runNative(app,false,'测试')
+ await page.evaluate(()=>{
+   const answer=(turn,step)=>({type:'assistant/message',data:{turn,step,message:{id:'r'+turn+step,content:[{type:'text',text:'回信'}]}}})
+   const request=(turn,step=1)=>({type:'step/start',data:{turn,step}})
+   const question=turn=>({type:'user/message',data:{...host.question.data,id:'u'+turn}})
+   const path=tip=>({type:'plugin:dsh-chat/path',ignorable:true,data:{v:1,tip}})
+   const useStats=f=>f({turns:[1,2,3].map(turn=>({turn,steps:turn===2?[{},{}]:[{}]}))})
+   const useTrajectory=f=>f({requests:[1,2,3].map(turn=>({turn})),eventNodes:[],eventLocations:new Map(),callSchemas:new Map(),runningCalls:[]})
+   const t=(key,data)=>key==='stats.counts'?data.turns+'轮'+data.steps+'步':'第'+data.turn+'轮'
+   host.probe={useStats,useTrajectory,t,useProjection:()=>({turns:2,steps:3}),useChat:f=>f({legacy:{nodes:[]}})}
+   const events=[request(1),question(1),answer(1,1),path(null),request(2),question(2),
+     {type:'assistant/message',data:{turn:2,step:1,message:{id:'m',content:[{type:'tool-call',name:'skill',id:'s',arguments:'{}'}]}}},
+     request(2,2),answer(2,2)]
+   host.continueBranch=()=>{host.probe={...host.probe,useProjection:()=>({turns:3,steps:4})};host.publish([...events,request(3),question(3),answer(3,1)]);host.update({running:false})}
+   host.publish(events)
+   host.update({running:false})
+ })
+ const tab=async(name,id)=>{
+   await page.getByRole('button',{name,exact:true}).click()
+   await page.locator('[data-dc-resident='+id+']').waitFor({timeout:3000})
+   return page.locator('[data-ordinal='+id+']').innerText()
+ }
+ const counts=()=>page.locator('[data-active-count]').innerText()
+ const stats=await tab('统计','stats'),activity=await counts(),trajectory=await tab('轨迹','trajectory')
+ await page.evaluate(()=>host.continueBranch())
+ await page.waitForTimeout(160)
+ const continuation=await page.locator('[data-ordinal=trajectory]').innerText(),total=await counts()
+ await page.evaluate(()=>host.update({blank:false,projectionValues:{agentPreset:'standard'}}))
+ await page.waitForFunction(()=>!document.querySelector('[data-dc-resident]'))
+ assert.equal(await page.locator('[data-dc-inline]').count(),0)
+ await page.evaluate(()=>host.update({blank:true,view:'会话'}))
+ await page.waitForTimeout(300)
+ const nextBlank=await mode()
+ const restored=await reset()
+ const sent=await page.evaluate(()=>host.native.length)
+ await page.getByRole('radio',{name:'Work',exact:true}).click()
+ await page.waitForFunction(()=>document.querySelector('.dc-group')?.dataset.pick==='standard'&&!document.querySelector('[data-dc-motion]'))
+ const work=await reset()
+ const actual={first,stats,activity,trajectory,continuation,total,nextBlank,restored,sent,work}
+ console.log('branch-preview',JSON.stringify(actual))
+ if(process.env.DSH_CHECK_BASELINE!=='1')assert.deepEqual(actual,{first:'Work',stats:'第1轮',activity:'1轮2步',trajectory:'第1轮',continuation:'第1轮,第2轮',total:'2轮3步',nextBlank:'Chat',restored:'Chat',sent:0,work:'Work'})
+})
+
+test('Hero startup | cold remembered Chat, return from a dock and resize',async t=>{
+  const app=await setup(t,false,false,'references','native',undefined,'chat')
+  const {page,editor,frame}=app
+  await editor.waitFor()
+  const cold=await page.evaluate(()=>window.firstInput)
+  console.log('cold-chat',JSON.stringify(cold))
+  await editor.fill('测试')
+  await frame.getByRole('button',{name:'发送',exact:true}).click()
+  await page.waitForFunction(()=>host.native.length&&document.querySelector('[data-dc-dock]'))
+  await page.evaluate(()=>host.settle('```mermaid\nflowchart LR\nA-->B\n```'))
+  await page.locator('[data-dc-flow] .md-mermaid-diagram svg').first().waitFor({state:'attached',timeout:4500})
+  await page.waitForTimeout(380)
+  // Recreate a composited native transition. Layout width is unchanged.
+  await page.addStyleTag({content:'@keyframes arriving {from{transform:scaleX(.75)}to{transform:none}} [data-content-phase=hero] [data-composer-seat]{animation:arriving 230ms linear}'})
+  const samples=await page.evaluate(async()=>{
+    const result=[]
+    host.update({blank:true,view:'会话',running:false,projectionValues:{agentPreset:'standard'}})
+    for(let i=0;i<28;i++){
+      await new Promise(requestAnimationFrame)
+      const frame=document.querySelector('[data-dc-inline] iframe')
+      const input=frame?.contentDocument?.querySelector('[data-dc-input]')
+      const card=document.querySelector('[data-composer-card]')
+      const shell=document.querySelector('[data-dc-outline]')
+      if(input?.offsetWidth)result.push([card.offsetWidth,input.offsetWidth,shell?.offsetWidth??0])
+    }
+    return result
+  })
+  await page.setViewportSize({width:1150,height:750})
+  await page.waitForTimeout(170)
+  const resized=await page.evaluate(()=>[document.querySelector('[data-composer-card]').offsetWidth,
+    document.querySelector('iframe').contentDocument.querySelector('[data-dc-input]').offsetWidth,
+    document.querySelector('[data-dc-outline]')?.offsetWidth])
+  console.log('hero-width',JSON.stringify({frames:samples.length,values:[...new Set(samples.map(a=>a.join('/')))],resized}))
+  assert.ok(samples.length>=12)
+  if(process.env.DSH_CHECK_BASELINE!=='1'){
+    assert.equal(cold.diagramLoaded,false)
+    for(const [target,actual,shell] of [...samples,resized]){
+      assert.ok(Math.abs(target-actual)<=1 && Math.abs(target-shell)<=1,[target,actual,shell].join('/'))
+    }
+  }
 })

@@ -1,6 +1,7 @@
+import {guideRequest} from './expression.mjs'
 import {chatSettings} from './settings.mjs'
 import {branchHost,branchOptions} from './branch-host.mjs'
-import { nativeFiles, outputScope } from './native-files.mjs'
+import { nativeFiles, outputScope, recordSkillLoad } from './native-files.mjs'
 import { mountDemoHost } from './demo-host.mjs'
 import { PRESET, refreshPrompts, currentPrompt, chatStream, checkHistory, restorePrompt, splitInput } from './policy.mjs'
 import { chatDialogue, prepareHistory, retryBody } from './history.mjs'
@@ -187,13 +188,21 @@ export function apply(ctx) {
       binding.request=request
       return chatStream(request,binding,()=>files.stream(ctx,grant,request,agent.session,binding))
     }
-    if(request===options)return chatStream(options,binding,next)
-    checkHistory(messages,find)
+    if(request!==options)checkHistory(messages,find)
     // AgentLoop's snapshot is immutable. Send a separate filtered request
     // through the same DSH adapter and keep the original turn receipt.
-    return chatStream(request,{...binding,branch:selected!==options},()=>{
-      projected.add(request)
-      return ctx.llm.stream(request)
+    return chatStream(request,{...binding,branch:selected!==options},async function*(){
+      request.signal?.throwIfAborted()
+      let loaded
+      const guided=guideRequest(request,binding,id=>{
+        const skill=find(id)
+        if(skill)loaded={id,skill}
+        return skill
+      })
+      if(loaded)await recordSkillLoad(agent.session,binding,loaded.id,loaded.skill)
+      if(guided===options)return yield* next()
+      projected.add(guided)
+      yield* ctx.llm.stream(guided)
     })
   })
 }

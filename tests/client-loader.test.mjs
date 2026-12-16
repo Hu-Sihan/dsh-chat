@@ -167,3 +167,39 @@ test('P45 | native Work user text renderer attaches and unloads',async t=>{
  assert.equal(entries().length,0)
  assert.equal(rules.size,0)
 })
+
+test('Chat registers native stats nodes for actual local loads only',async t=>{
+ const {client}=await bootstrap(t)
+ const defs=[]
+ client.provide('uiConversation',{events:{register:d=>defs.push(d)}})
+ await client.loader.await()
+ const rows=defs.filter(d=>d.target==='stats')
+ assert.equal(rows.length,1)
+ const d=rows[0]
+ const event={type:'plugin:dsh-chat/skill',ignorable:true,seq:82,data:{v:1,turn:5,step:1,name:'chat-summary',chars:71}}
+ for(const type of ['tool/call','tool/result','assistant/message','system/message'])
+   assert.equal(d.match({...event,type}),null)
+ const match=d.match(event)
+ const node=d.buildViewNode({kind:d.kind,id:match.id,key:'local',start:{event,location:{kind:'unresolved'}}})
+ assert.equal(node.data.calls[0].name,'skill')
+ assert.equal(node.data.calls[0].hint,'chat-summary')
+ assert.equal(node.data.turn,5)
+ assert.equal(node.data.step,1)
+})
+
+test('Chat | native inspectors attach once, keep IDs and restore on unload',async t=>{
+ const {client,sync}=await bootstrap(t)
+ const name='conversation.view'
+ client.slots.register({name:'root',children:{[name]:{kind:'list',scope:'session'}}},()=>null)
+ const Stats=()=>null,Trajectory=()=>null
+ client.slots.register({name,id:'stats'},Stats)
+ client.slots.register({name,id:'trajectory',children:{'conversation.trajectory.images':{kind:'single',scope:'session'}}},Trajectory)
+ await new Promise(resolve=>queueMicrotask(resolve))
+ const entries=client.slots.entriesOfSlot(name)
+ assert.equal(entries.length,2)
+ assert.notEqual(entries[0].component,Stats)
+ assert.notEqual(entries[1].component,Trajectory)
+ await sync(false)
+ assert.equal(entries[0].component,Stats)
+ assert.equal(entries[1].component,Trajectory)
+})
